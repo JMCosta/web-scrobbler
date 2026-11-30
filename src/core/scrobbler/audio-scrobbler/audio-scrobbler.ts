@@ -1,6 +1,6 @@
 import MD5 from 'blueimp-md5';
 
-import { hideStringInText, timeoutPromise } from '@/util/util';
+import { hideStringInText } from '@/util/util';
 import { createQueryString } from '@/util/util-browser';
 import type { SessionData } from '@/core/scrobbler/base-scrobbler';
 import BaseScrobbler from '@/core/scrobbler/base-scrobbler';
@@ -61,6 +61,9 @@ export default abstract class AudioScrobbler extends BaseScrobbler<'LastFM'> {
 				params,
 				false,
 			);
+			if (typeof responseData.token !== 'string' || !responseData.token) {
+				throw new Error('Missing authorization token');
+			}
 			token = responseData.token;
 		} catch {
 			this.debugLog('Error acquiring a token', 'warn');
@@ -120,25 +123,11 @@ export default abstract class AudioScrobbler extends BaseScrobbler<'LastFM'> {
 		const token = data.token || null;
 
 		if (token !== null) {
-			try {
-				const session = await this.tradeTokenForSession(token);
-
-				delete data.token;
-
-				/* eslint-disable @typescript-eslint/no-explicit-any -- we need to set session even if not exists */
-				(data as any).sessionID = session.sessionID;
-				(data as any).sessionName = session.sessionName;
-				/* eslint-enable @typescript-eslint/no-explicit-any */
-
-				await this.storage.set(data);
-
-				return session;
-			} catch {
-				this.debugLog('Failed to trade token for session', 'warn');
-
-				await this.signOut();
-				throw new Error(ServiceCallResult.ERROR_AUTH);
-			}
+			const session = await this.tradeTokenForSession(token);
+			const savedSession = { ...data, ...session };
+			delete savedSession.token;
+			await this.storage.set(savedSession);
+			return session;
 		}
 
 		/* eslint-disable @typescript-eslint/no-explicit-any -- we need to set session even if not exists */
@@ -197,11 +186,12 @@ export default abstract class AudioScrobbler extends BaseScrobbler<'LastFM'> {
 	/** @override */
 	async scrobble(songs: BaseSong[]): Promise<ServiceCallResult[]> {
 		const { sessionID } = await this.getSession();
+		const batch = songs.slice(0, 50);
 		const params: AudioScrobblerScrobbleParams = {
 			method: 'track.scrobble',
 			sk: sessionID,
 		};
-		for (const [index, song] of songs.slice(0, 50).entries()) {
+		for (const [index, song] of batch.entries()) {
 			params[`timestamp[${index}]`] =
 				song.metadata.startTimestamp.toString();
 			params[`track[${index}]`] = song.getTrack();
@@ -223,47 +213,42 @@ export default abstract class AudioScrobbler extends BaseScrobbler<'LastFM'> {
 			);
 		const result = this.processResponse(response);
 
-		if (result === ServiceCallResult.RESULT_OK) {
-			const scrobbles = response.scrobbles;
-
-			if (scrobbles) {
-				const ignoredCount = scrobbles['@attr'].ignored;
-
-				if (Number(ignoredCount) === 0) {
-					return new Array<ServiceCallResult>(
-						Math.min(songs.length, 50),
-					).fill(ServiceCallResult.RESULT_OK);
-				}
-
-				if (!Array.isArray(scrobbles.scrobble)) {
-					return new Array<ServiceCallResult>(
-						Math.min(songs.length, 50),
-					).fill(ServiceCallResult.RESULT_IGNORE);
-				}
-
-				const timestampMap: Record<string, number> = {};
-				for (const [index, song] of songs.entries()) {
-					timestampMap[song.metadata.startTimestamp.toString()] =
-						index;
-				}
-
-				const results: ServiceCallResult[] =
-					new Array<ServiceCallResult>(Math.min(songs.length, 50));
-				for (const scrobble of scrobbles.scrobble) {
-					results[timestampMap[scrobble.timestamp]] =
-						scrobble.ignoredMessage.code === '0'
-							? ServiceCallResult.RESULT_OK
-							: ServiceCallResult.RESULT_IGNORE;
-				}
-			} else {
-				return new Array<ServiceCallResult>(
-					Math.min(songs.length, 50),
-				).fill(ServiceCallResult.ERROR_OTHER);
-			}
+		if (result !== ServiceCallResult.RESULT_OK) {
+			return batch.map(() => result);
 		}
 
-		return new Array<ServiceCallResult>(Math.min(songs.length, 50)).fill(
-			result,
+		const { scrobbles } = response;
+		const counts = scrobbles?.['@attr'];
+		if (
+			Number(counts?.ignored) === 0 &&
+			Number(counts?.accepted) === batch.length
+		) {
+			return batch.map(() => ServiceCallResult.RESULT_OK);
+		}
+
+		const entries = Array.isArray(scrobbles?.scrobble)
+			? scrobbles.scrobble
+			: [scrobbles?.scrobble];
+		const resultsByTimestamp = new Map<string, ServiceCallResult[]>();
+		for (const entry of entries) {
+			const code = entry?.ignoredMessage?.code;
+			if (!entry?.timestamp || code === undefined || code === null) {
+				continue;
+			}
+			const timestamp = String(entry.timestamp);
+			const results = resultsByTimestamp.get(timestamp) ?? [];
+			results.push(
+				String(code) === '0'
+					? ServiceCallResult.RESULT_OK
+					: ServiceCallResult.RESULT_IGNORE,
+			);
+			resultsByTimestamp.set(timestamp, results);
+		}
+		return batch.map(
+			(song) =>
+				resultsByTimestamp
+					.get(String(song.metadata.startTimestamp))
+					?.shift() ?? ServiceCallResult.ERROR_OTHER,
 		);
 	}
 
@@ -311,31 +296,54 @@ export default abstract class AudioScrobbler extends BaseScrobbler<'LastFM'> {
 		signed = true,
 	): Promise<T> {
 		const url = this.makeRequestUrl(params, signed);
-
-		const promise = fetch(url, options);
-		const timeout = this.REQUEST_TIMEOUT;
-
-		let response = null;
-		let responseData: T | null = null;
+		const controller = new AbortController();
+		const timeout = setTimeout(
+			() => controller.abort(),
+			this.REQUEST_TIMEOUT,
+		);
+		let response: Response;
+		let responseData: T;
 		try {
-			response = await timeoutPromise(timeout, promise);
-			responseData = (await response.json()) as T;
+			response = await fetch(url, {
+				...options,
+				signal: controller.signal,
+			});
+			const data: unknown = await response.json();
+			if (!data || typeof data !== 'object' || Array.isArray(data)) {
+				throw new Error('Invalid API response');
+			}
+			responseData = data as T;
 		} catch {
 			throw new Error(ServiceCallResult.ERROR_OTHER);
+		} finally {
+			clearTimeout(timeout);
 		}
 
 		const responseStr = JSON.stringify(responseData, null, 2);
 		const debugMsg = hideUserData(responseData, responseStr);
 
+		if (String(responseData.error) === '9') {
+			const session = await this.storage.get();
+			if (
+				params.sk &&
+				session &&
+				'sessionID' in session &&
+				session.sessionID === params.sk
+			) {
+				await this.signOut();
+			}
+			throw new Error(ServiceCallResult.ERROR_AUTH);
+		}
+
+		if (
+			params.method === 'auth.getsession' &&
+			['4', '14', '15'].includes(String(responseData.error))
+		) {
+			throw new Error(ServiceCallResult.ERROR_AUTH);
+		}
+
 		if (!response.ok) {
 			this.debugLog(`${params.method} response:\n${debugMsg}`, 'error');
-			if ('error' in responseData && responseData.error === 9) {
-				// Invalid session key - Please re-authenticate
-				await this.signOut();
-				this.debugLog(
-					'error 9 received, triggering signOut so that user grant access again.',
-				);
-			}
 			throw new Error(ServiceCallResult.ERROR_OTHER);
 		}
 
@@ -361,8 +369,8 @@ export default abstract class AudioScrobbler extends BaseScrobbler<'LastFM'> {
 
 		const result = this.processResponse(response);
 
-		if (result !== ServiceCallResult.RESULT_OK) {
-			throw new Error(ServiceCallResult.ERROR_AUTH);
+		if (result !== ServiceCallResult.RESULT_OK || !response.session?.key) {
+			throw new Error(ServiceCallResult.ERROR_OTHER);
 		}
 
 		const sessionName = response.session.name;

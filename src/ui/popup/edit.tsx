@@ -66,10 +66,23 @@ export default function Edit(props: { tab: Resource<ManagerTab> }) {
 		setAlbum(clonedSong()!.getAlbum() ?? '');
 		setAlbumArtist(clonedSong()!.getAlbumArtist() ?? '');
 
-		sendBackgroundMessage(props.tab()?.tabId ?? -1, {
-			type: 'setEditState',
-			payload: true,
-		});
+		const tabId = props.tab()?.tabId;
+		if (tabId !== undefined) {
+			const updateEditState = (isEditing: boolean) =>
+				sendBackgroundMessage(tabId, {
+					type: 'setEditState',
+					payload: isEditing,
+				});
+			void updateEditState(true);
+			const interval = setInterval(
+				() => void updateEditState(true),
+				1000,
+			);
+			onCleanup(() => {
+				clearInterval(interval);
+				void updateEditState(false);
+			});
+		}
 
 		if (!nowplaying) {
 			return;
@@ -78,24 +91,9 @@ export default function Edit(props: { tab: Resource<ManagerTab> }) {
 			document.body.style.width = `${nowplaying.scrollWidth}px`;
 		}
 		observer.observe(nowplaying);
-
-		const interval = setInterval(() => {
-			sendBackgroundMessage(props.tab()?.tabId ?? -1, {
-				type: 'setEditState',
-				payload: true,
-			});
-		}, 1000);
-		return () => {
-			clearInterval(interval);
-		};
 	});
 
 	onCleanup(() => {
-		sendBackgroundMessage(props.tab()?.tabId ?? -1, {
-			type: 'setEditState',
-			payload: false,
-		});
-
 		observer.disconnect();
 		document.body.style.width = 'auto';
 	});

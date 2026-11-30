@@ -18,29 +18,34 @@ export default abstract class ScrobbleCacheModel extends CustomStorage<K> {
 	private MAX_SCROBBLE_CACHE_SIZE = 1000;
 
 	/**
-	 * Replace the data for a scrobble in the scrobble cache
+	 * Update retried entries that still match their original cache records.
 	 *
-	 * @param id - ID of the scrobble to modify
-	 * @param scrobble - data to replace it with
+	 * @param originals - Original cache entries
+	 * @param updates - Retry results in the same order
 	 */
-	async replaceScrobble(
-		id: number,
-		scrobble: CacheScrobbleData,
+	async replaceScrobbles(
+		originals: CacheScrobble[],
+		updates: CacheScrobbleData[],
 	): Promise<void> {
-		const storageData = await this.getScrobbleCacheStorageLocking();
-		if (!storageData) {
-			return;
-		}
-
-		for (let i = 0; i < storageData.length; i++) {
-			if (storageData[i].id === id) {
-				storageData[i] = {
-					...scrobble,
-					id,
-				};
-			}
-		}
-		await this.saveScrobbleCacheToStorageLocking(storageData);
+		const byId = new Map(
+			originals.map((original, index) => [
+				original.id,
+				{ original, update: updates[index] },
+			]),
+		);
+		const storageData = (await this.getScrobbleCacheStorageLocking()) ?? [];
+		await this.saveScrobbleCacheToStorageLocking(
+			storageData.map((entry) => {
+				const retry = byId.get(entry.id);
+				if (
+					!retry ||
+					JSON.stringify(entry) !== JSON.stringify(retry.original)
+				) {
+					return entry;
+				}
+				return { ...retry.update, id: entry.id };
+			}),
+		);
 	}
 
 	/**

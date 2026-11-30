@@ -7,6 +7,7 @@ describe('YouTube playback detection', () => {
 		currentTime: number;
 		paused: boolean;
 		ended: boolean;
+		loop: boolean;
 		readyState: number;
 		seeking: boolean;
 		matches: (selector: string) => boolean;
@@ -23,6 +24,7 @@ describe('YouTube playback detection', () => {
 			currentTime: 0,
 			paused: true,
 			ended: false,
+			loop: false,
 			readyState: 4,
 			seeking: false,
 			matches: (selector) => selector === '.html5-main-video',
@@ -87,6 +89,17 @@ describe('YouTube playback detection', () => {
 		expect(connector.isPlaying()).toBe(false);
 		Object.assign(video!, { seeking: false });
 		expect(connector.isPlaying()).toBe(true);
+	});
+
+	it('reports ended playback and distinguishes normal seeks from native looping', () => {
+		Object.assign(video!, { ended: true });
+		expect(connector.getPlaybackStatus()).toBe('ended');
+		Object.assign(video!, { ended: false, seeking: true });
+		expect(connector.getPlaybackStatus()).toBe('seeking');
+		Object.assign(video!, { loop: true });
+		expect(connector.getPlaybackStatus()).toBeNull();
+		Object.assign(video!, { currentTime: 2 });
+		expect(connector.getPlaybackStatus()).toBe('seeking');
 	});
 
 	it.each([

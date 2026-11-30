@@ -12,6 +12,7 @@ import type ClonedSong from './cloned-song';
 import { debugLog } from '../content/util';
 import scrobbleCache from '../storage/scrobble-cache';
 import { getScrobbleStatus } from '../storage/wrapper';
+import type { CacheScrobble } from '../storage/wrapper';
 
 /**
  * Service to handle all scrobbling behavior.
@@ -150,11 +151,8 @@ class ScrobbleService {
 					return await scrobbler.sendNowPlaying(
 						scrobbler.applyFilter(song),
 					);
-				} catch (result) {
-					return this.processErrorResult(
-						scrobbler,
-						result as ServiceCallResult,
-					);
+				} catch (error) {
+					return this.processErrorResult(scrobbler, error);
 				}
 			}),
 		);
@@ -181,11 +179,8 @@ class ScrobbleService {
 					return await scrobbler.sendPaused(
 						scrobbler.applyFilter(song),
 					);
-				} catch (result) {
-					return this.processErrorResult(
-						scrobbler,
-						result as ServiceCallResult,
-					);
+				} catch (error) {
+					return this.processErrorResult(scrobbler, error);
 				}
 			}),
 		);
@@ -212,11 +207,8 @@ class ScrobbleService {
 					return await scrobbler.sendResumedPlaying(
 						scrobbler.applyFilter(song),
 					);
-				} catch (result) {
-					return this.processErrorResult(
-						scrobbler,
-						result as ServiceCallResult,
-					);
+				} catch (error) {
+					return this.processErrorResult(scrobbler, error);
 				}
 			}),
 		);
@@ -224,39 +216,59 @@ class ScrobbleService {
 
 	/**
 	 * Scrobble song to each bound scrobbler.
-	 * @param song - Song instance
-	 * @returns Promise that will be resolved then the task will complete
+	 * @param songs - Songs to submit
+	 * @param currentlyPlaying - Whether the songs are still playing
+	 * @param cachedScrobbles - Original cache entries for a manual resubmission
+	 * @returns Results for each service
 	 */
 	async scrobble(
 		songs: BaseSong[],
 		currentlyPlaying: boolean,
+		cachedScrobbles?: CacheScrobble[],
 	): Promise<ServiceCallResult[][]> {
+		if (songs.length === 0) {
+			return [];
+		}
 		debugLog(`Send "scrobble" request: ${this.boundScrobblers.length}`);
 
 		const res = await Promise.all(
 			this.boundScrobblers.map(async (scrobbler) => {
 				// Forward result (including errors) to caller
+				let serviceResults: ServiceCallResult[];
 				try {
-					return await scrobbler.scrobble(
+					serviceResults = await scrobbler.scrobble(
 						songs.map(scrobbler.applyFilter),
 						currentlyPlaying,
 					);
-				} catch (result) {
-					return this.processScrobbleErrorResult(
+				} catch (error) {
+					const result = await this.processErrorResult(
 						scrobbler,
-						result as ServiceCallResult[],
+						Array.isArray(error) ? error[0] : error,
 					);
+					return songs.map(() => result);
 				}
+				return songs.map(
+					(_, index) =>
+						serviceResults[index] ?? ServiceCallResult.ERROR_OTHER,
+				);
 			}),
 		);
-		for (let i = 0; i < res[0].length; i++) {
-			await scrobbleCache.pushScrobble({
-				song: songs[i].getCloneableData(),
-				status: getScrobbleStatus(res, i),
-			});
+		const results = res.length
+			? res
+			: [songs.map(() => ServiceCallResult.ERROR_AUTH)];
+		const entries = songs.map((song, index) => ({
+			song: song.getCloneableData(),
+			status: getScrobbleStatus(results, index),
+		}));
+		if (cachedScrobbles) {
+			await scrobbleCache.replaceScrobbles(cachedScrobbles, entries);
+		} else {
+			for (const entry of entries) {
+				await scrobbleCache.pushScrobble(entry);
+			}
 		}
 
-		return res;
+		return results;
 	}
 
 	/**
@@ -280,11 +292,8 @@ class ScrobbleService {
 				// Forward result (including errors) to caller
 				try {
 					return await scrobbler.toggleLove(song, flag);
-				} catch (result) {
-					return this.processErrorResult(
-						scrobbler,
-						result as ServiceCallResult,
-					);
+				} catch (error) {
+					return this.processErrorResult(scrobbler, error);
 				}
 			}),
 		);
@@ -316,60 +325,27 @@ class ScrobbleService {
 	/**
 	 * Process result received from scrobbler.
 	 * @param scrobbler - Scrobbler instance
-	 * @param result - API call result
+	 * @param error - Error raised by the service
 	 * @returns Promise resolved with result object
 	 */
-	async processErrorResult(
+	private async processErrorResult(
 		scrobbler: Scrobbler,
-		result: ServiceCallResult,
+		error: unknown,
 	): Promise<ServiceCallResult> {
-		const isOtherError = result === ServiceCallResult.ERROR_OTHER;
-		const isAuthError = result === ServiceCallResult.ERROR_AUTH;
-
-		if (!(isOtherError || isAuthError)) {
-			throw new Error(`Invalid result: ${result}`);
-		}
-
-		if (isAuthError) {
+		const result = error instanceof Error ? error.message : error;
+		if (result === ServiceCallResult.ERROR_AUTH) {
 			// Don't unbind scrobblers which have tokens
 			const isReady = await scrobbler.isReadyForGrantAccess();
-			if (!isReady) {
+			if (!isReady && this.boundScrobblers.includes(scrobbler)) {
 				this.unbindScrobbler(scrobbler);
 			}
+			return ServiceCallResult.ERROR_AUTH;
+		}
+		if (result !== ServiceCallResult.ERROR_OTHER) {
+			debugLog(`Unexpected error from ${scrobbler.getLabel()}`, 'warn');
 		}
 
-		// Forward result
-		return result;
-	}
-
-	/**
-	 * Process result received from scrobbler when scrobbling.
-	 * Scrobbling has array result so logic is slightly different
-	 * @param scrobbler - Scrobbler instance
-	 * @param result - API call result
-	 * @returns Promise resolved with result object
-	 */
-	async processScrobbleErrorResult(
-		scrobbler: Scrobbler,
-		result: ServiceCallResult[],
-	): Promise<ServiceCallResult[]> {
-		const isOtherError = result[0] === ServiceCallResult.ERROR_OTHER;
-		const isAuthError = result[0] === ServiceCallResult.ERROR_AUTH;
-
-		if (!(isOtherError || isAuthError)) {
-			throw new Error(`Invalid result: ${result[0]}`);
-		}
-
-		if (isAuthError) {
-			// Don't unbind scrobblers which have tokens
-			const isReady = await scrobbler.isReadyForGrantAccess();
-			if (!isReady) {
-				this.unbindScrobbler(scrobbler);
-			}
-		}
-
-		// Forward result
-		return result;
+		return ServiceCallResult.ERROR_OTHER;
 	}
 }
 

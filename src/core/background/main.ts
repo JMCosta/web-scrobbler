@@ -40,6 +40,7 @@ import { setRegexDefaults } from '@/util/regex';
 import { attemptInjectAllTabs } from './inject';
 import {
 	getSongInfo,
+	retryCachedScrobbles,
 	scrobble,
 	sendNowPlaying,
 	sendPaused,
@@ -418,6 +419,11 @@ setupBackgroundListeners(
 				payload.currentlyPlaying,
 			);
 		},
+	}),
+
+	backgroundListener({
+		type: 'retryCachedScrobbles',
+		fn: retryCachedScrobbles,
 	}),
 
 	/**

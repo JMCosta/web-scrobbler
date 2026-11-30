@@ -86,11 +86,10 @@ export default class Controller {
 
 	private pipeline = new Pipeline();
 	private playbackTimer = new Timer();
-	private replayDetectionTimer = new Timer();
 
 	private currentSong: Song | null = null;
 	private processingRun = 0;
-	private isReplayingSong = false;
+	private playbackEnd: 'ended' | 'near-end' | null = null;
 	private shouldScrobblePodcasts = true;
 	private scrobbleCacheIds = new WeakMap<Song, number>();
 	private blocklist: Blocklist;
@@ -291,11 +290,11 @@ export default class Controller {
 			contentListener({
 				type: 'setEditState',
 				fn: (isEditing) => {
+					clearTimeout(this.setNotEditingTimeout);
 					this.isEditing = isEditing;
 					this.eventEmitter.emit('updateEditStatus', isEditing);
 
 					if (isEditing) {
-						clearTimeout(this.setNotEditingTimeout);
 						this.setNotEditingTimeout = setTimeout(() => {
 							this.isEditing = false;
 							this.eventEmitter.emit('updateEditStatus', false);
@@ -535,7 +534,7 @@ export default class Controller {
 		this.forceScrobble = false;
 
 		this.playbackTimer.reset();
-		this.replayDetectionTimer.reset();
+		this.playbackEnd = null;
 
 		this.onSongUpdated();
 	}
@@ -737,25 +736,72 @@ export default class Controller {
 			return;
 		}
 
-		/*
-		 * A state counts as a new song when the identity fields changed
-		 * or the current song is replaying.
-		 */
 		const sameTrackId =
 			this.connector.useUniqueIdAsTrackIdentity &&
 			Boolean(newState.uniqueID) &&
 			newState.uniqueID === this.currentSong?.parsed.uniqueID;
-		const isNewSong =
-			this.isReplayingSong ||
-			(!sameTrackId && this.isSongChanged(newState));
+		const isNewSong = !sameTrackId && this.isSongChanged(newState);
+		const isReplay =
+			!isNewSong &&
+			!this.currentSong?.flags.isSkipped &&
+			this.detectReplay(newState);
 
-		if (!isNewSong) {
+		if (!isNewSong && !isReplay) {
 			void this.processCurrentState(newState, sameTrackId);
 		} else if (newState.isPlaying) {
-			this.processNewState(newState);
+			this.processNewState(newState, isReplay);
 		} else {
 			this.reset();
 		}
+	}
+
+	/** Track end-of-play evidence until playback resumes near the beginning. */
+	private detectReplay(state: State): boolean {
+		const { currentTime, duration, isPlaying, playbackStatus } = state;
+		if (state.scrobblingDisallowedReason === 'IsAd') {
+			this.playbackEnd = null;
+			return false;
+		}
+		if (playbackStatus === 'ended') {
+			this.playbackEnd = 'ended';
+			return false;
+		}
+		if (playbackStatus === 'seeking') {
+			if (this.playbackEnd === 'near-end') {
+				this.playbackEnd = null;
+			}
+			return false;
+		}
+		if (
+			typeof currentTime !== 'number' ||
+			!Number.isFinite(currentTime) ||
+			currentTime < 0
+		) {
+			return false;
+		}
+
+		const hasDuration =
+			typeof duration === 'number' &&
+			Number.isFinite(duration) &&
+			duration > 0;
+		const edge = hasDuration ? Math.min(5, duration / 10) : 5;
+		if (currentTime <= edge) {
+			// A loop may report a paused or buffering state at position zero.
+			if (!isPlaying) {
+				return false;
+			}
+			const isReplay = this.playbackEnd !== null;
+			this.playbackEnd = null;
+			return isReplay;
+		}
+
+		// Without an ended event, a jump between the two ends is the evidence.
+		const isNearEnd =
+			hasDuration &&
+			currentTime >= duration - edge &&
+			currentTime <= duration;
+		this.playbackEnd = isNearEnd ? (this.playbackEnd ?? 'near-end') : null;
+		return false;
 	}
 
 	/**
@@ -838,8 +884,9 @@ export default class Controller {
 	/**
 	 * Process connector state as new one.
 	 * @param newState - Connector state
+	 * @param isReplay - Whether the same track started again
 	 */
-	private processNewState(newState: State): void {
+	private processNewState(newState: State, isReplay: boolean): void {
 		/*
 		 * We've hit a new song (or replaying the previous one)
 		 * clear any previous song and its bindings.
@@ -848,7 +895,7 @@ export default class Controller {
 		this.resetState();
 		const song = new Song(newState, this.connector.meta);
 		this.currentSong = song;
-		song.flags.isReplaying = this.isReplayingSong;
+		song.flags.isReplaying = isReplay;
 
 		this.debugLog(
 			`New song detected: ${toString(
@@ -860,6 +907,7 @@ export default class Controller {
 			this.skipCurrentSong();
 			return;
 		}
+		this.detectReplay(newState);
 
 		/*
 		 * Start the timer, actual time will be set after processing
@@ -868,11 +916,6 @@ export default class Controller {
 		 */
 		this.playbackTimer.start(() => {
 			void this.scrobbleSong(song);
-		});
-
-		this.replayDetectionTimer.start(() => {
-			this.debugLog('Replaying song...');
-			this.isReplayingSong = true;
 		});
 
 		/*
@@ -886,7 +929,6 @@ export default class Controller {
 		}
 
 		void this.processSong(song);
-		this.isReplayingSong = false;
 	}
 
 	/**
@@ -978,7 +1020,7 @@ export default class Controller {
 		this.dispatchEvent(ControllerEvents.ControllerReset);
 
 		this.playbackTimer.reset();
-		this.replayDetectionTimer.reset();
+		this.playbackEnd = null;
 		this.shouldHaveScrobbled = false;
 		this.forceScrobble = false;
 
@@ -1106,7 +1148,6 @@ export default class Controller {
 		if (value && song) {
 			this.setResumedPlaying();
 			this.playbackTimer.resume();
-			this.replayDetectionTimer.resume();
 
 			const { isMarkedAsPlaying } = song.flags;
 
@@ -1205,7 +1246,6 @@ export default class Controller {
 
 		if (secondsToScrobble !== -1) {
 			this.playbackTimer.update(secondsToScrobble);
-			this.replayDetectionTimer.update(duration);
 
 			const remainedSeconds = this.playbackTimer.getRemainingSeconds();
 			this.debugLog(
@@ -1213,7 +1253,6 @@ export default class Controller {
 					remainedSeconds ?? -999
 				} seconds`,
 			);
-			this.debugLog(`The song will be repeated in ${duration} seconds`);
 		} else {
 			this.debugLog('The song is too short to scrobble');
 		}
@@ -1283,7 +1322,6 @@ export default class Controller {
 
 	private async setPaused(): Promise<void> {
 		this.playbackTimer.pause();
-		this.replayDetectionTimer.pause();
 
 		const song = this.currentSong;
 		const run = this.processingRun;
@@ -1437,6 +1475,29 @@ export default class Controller {
 					};
 					this.eventEmitter.on('updateEditStatus', eventHandler);
 				});
+
+				if (song.flags.isSkipped) {
+					return;
+				}
+				if (!song.flags.finishedProcessing) {
+					// Keep the play recoverable while the saved edit is processing.
+					if (song === this.currentSong) {
+						this.shouldHaveScrobbled = true;
+					}
+					await this.cacheScrobble(song, ScrobbleStatus.INVALID);
+					if (
+						song !== this.currentSong ||
+						!song.flags.finishedProcessing
+					) {
+						return;
+					}
+				}
+				if (
+					song === this.currentSong &&
+					(await this.saveFailedScrobble(song))
+				) {
+					return;
+				}
 			}
 			if (song.flags.isSkipped) {
 				return;

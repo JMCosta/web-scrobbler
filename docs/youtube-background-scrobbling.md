@@ -1,5 +1,25 @@
 # YouTube playback, recovery, and local updates
 
+## Manual edits and Last.fm recovery
+
+-   When you save an edit after the listening threshold, submission waits for
+    the edited metadata. If the original play ends and the video replays while
+    processing is still pending, the original play stays in the cache.
+-   A temporary Last.fm request failure keeps your session and records the
+    failed play in the cache. Later plays can scrobble when the service recovers.
+-   Retrying from the cache keeps the original timestamp and updates the entry
+    in place. The entry stays visible while the retry is in flight.
+
+## Replay detection in 3.24.0.3
+
+-   A same-track replay starts a fresh listening timer when the player restarts
+    near the beginning after finishing or looping from near the end.
+-   Seeking backward during playback keeps the original play and its scrobble
+    status. YouTube uses the player's seek and end signals to distinguish a seek
+    from a replay.
+-   Connectors that cannot report a playback position need a track change to
+    start a new play.
+
 ## Playback and recovery in 3.24.0.2
 
 -   Background playback starts counting when the video actually advances.
@@ -94,9 +114,8 @@ can use different IDs.
 
 1. In `opera://extensions`, note the ID and version of the installed packed copy.
 2. Keep the existing copy installed and open the signed `.crx` as an update.
-   The 3.24.0.2 package updates the 3.24.0.1 package when both were signed with
-   the same key.
-3. Confirm the ID matches the existing copy and the version reads **3.24.0.2**.
+   The update must have a higher version and use the same signing key.
+3. Confirm the ID matches the existing copy and the version matches the update.
    Refresh any open YouTube tabs so they use the updated connector.
 
 For a subsequent local package, build the Chromium extension and prepare a

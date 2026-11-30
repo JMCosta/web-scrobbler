@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
 	pushScrobble: vi.fn(),
 	deleteScrobbles: vi.fn(),
 	shouldScrobbleChannel: vi.fn(),
+	processSong: vi.fn<(song: Song) => Promise<boolean>>(),
 	listeners: new Map<string, (value?: boolean) => void>(),
 }));
 
@@ -52,11 +53,7 @@ vi.mock('@/core/content/util', () => ({ debugLog: vi.fn() }));
 vi.mock('@/core/util/debug', () => ({ debugLog: vi.fn() }));
 vi.mock('@/core/object/pipeline/pipeline', () => ({
 	default: class {
-		async process(song: Song) {
-			song.flags.isValid = true;
-			song.flags.finishedProcessing = true;
-			return true;
-		}
+		process = mocks.processSong;
 	},
 }));
 
@@ -81,6 +78,12 @@ describe('Controller playback and scrobble recovery', () => {
 		mocks.pushScrobble.mockResolvedValue(1);
 		mocks.deleteScrobbles.mockResolvedValue(undefined);
 		mocks.shouldScrobbleChannel.mockResolvedValue(true);
+		mocks.processSong.mockReset();
+		mocks.processSong.mockImplementation(async (song) => {
+			song.flags.isValid = true;
+			song.flags.finishedProcessing = true;
+			return true;
+		});
 		mocks.sendContentMessage.mockImplementation(async ({ type }) => {
 			if (type === 'getTabId') {
 				return undefined;
@@ -417,6 +420,81 @@ describe('Controller playback and scrobble recovery', () => {
 		expect(mocks.deleteScrobbles).not.toHaveBeenCalled();
 	});
 
+	it('scrobbles a manually identified video once when the editor closes after Save', async () => {
+		mocks.processSong.mockImplementationOnce(async (song) => {
+			song.flags.finishedProcessing = true;
+			return true;
+		});
+		await update({ artist: null, track: null });
+		expect(controller.getMode()).toBe(ControllerMode.Unknown);
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(mocks.pushScrobble).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ status: 'invalid' }),
+		);
+
+		mocks.listeners.get('setEditState')!(true);
+		mocks.processSong.mockImplementationOnce(async (song) => {
+			song.processed.artist = 'Saved artist';
+			song.processed.track = 'Saved track';
+			song.flags.isCorrectedByUser = true;
+			song.flags.finishedProcessing = true;
+			return true;
+		});
+		mocks.listeners.get('reprocessSong')!();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(scrobbleRequests()).toHaveLength(0);
+
+		mocks.listeners.get('setEditState')!(false);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(scrobbleRequests()).toHaveLength(1);
+		expect(
+			scrobbleRequests()[0][0].payload.songs[0].processed,
+		).toMatchObject({
+			artist: 'Saved artist',
+			track: 'Saved track',
+		});
+		expect(controller.getMode()).toBe(ControllerMode.Scrobbled);
+		expect(mocks.deleteScrobbles).toHaveBeenCalledExactlyOnceWith([1]);
+
+		await update({ currentTime: 61 });
+		expect(scrobbleRequests()).toHaveLength(1);
+	});
+
+	it('waits for saved metadata when a play was already queued during editing', async () => {
+		await update();
+		await vi.advanceTimersByTimeAsync(59_000);
+		mocks.listeners.get('setEditState')!(true);
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(scrobbleRequests()).toHaveLength(0);
+
+		let finishEdit!: () => void;
+		mocks.processSong.mockImplementationOnce(async (song) => {
+			await new Promise<void>((resolve) => {
+				finishEdit = resolve;
+			});
+			song.processed.track = 'Edited title';
+			song.flags.isValid = true;
+			song.flags.finishedProcessing = true;
+			return true;
+		});
+		mocks.listeners.get('reprocessSong')!();
+		await vi.advanceTimersByTimeAsync(0);
+		mocks.listeners.get('setEditState')!(false);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(scrobbleRequests()).toHaveLength(0);
+		expect(mocks.pushScrobble).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ status: 'invalid' }),
+		);
+
+		finishEdit();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(scrobbleRequests()).toHaveLength(1);
+		expect(scrobbleRequests()[0][0].payload.songs[0].processed.track).toBe(
+			'Edited title',
+		);
+		expect(mocks.deleteScrobbles).toHaveBeenCalledExactlyOnceWith([1]);
+	});
+
 	it('submits the original play after editing ends on the next video', async () => {
 		await update({ scrobblingDisallowedReason: 'IsLoading' });
 		await vi.advanceTimersByTimeAsync(60_000);
@@ -433,6 +511,51 @@ describe('Controller playback and scrobble recovery', () => {
 		expect(songs[0].parsed.uniqueID).toBe('video');
 		expect(currentlyPlaying).toBe(false);
 		expect(controller.getCurrentSong()?.flags.isScrobbled).toBe(false);
+	});
+
+	it('keeps an unfinished edit in the cache when the video replays', async () => {
+		await update();
+		await vi.advanceTimersByTimeAsync(59_000);
+		mocks.listeners.get('setEditState')!(true);
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(scrobbleRequests()).toHaveLength(0);
+		const original = controller.getCurrentSong();
+
+		let finishEdit!: () => void;
+		mocks.processSong.mockImplementationOnce(async () => {
+			await new Promise<void>((resolve) => {
+				finishEdit = resolve;
+			});
+			return false;
+		});
+		mocks.listeners.get('reprocessSong')!();
+		await vi.advanceTimersByTimeAsync(0);
+		await update({
+			isPlaying: false,
+			currentTime: 120,
+			playbackStatus: 'ended',
+		});
+		await update({ isPlaying: true, currentTime: 1, playbackStatus: null });
+		mocks.listeners.get('setEditState')!(false);
+		finishEdit();
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(controller.getCurrentSong()).not.toBe(original);
+		expect(scrobbleRequests()).toHaveLength(0);
+		expect(mocks.pushScrobble).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({
+				status: 'invalid',
+				song: expect.objectContaining({
+					metadata: expect.objectContaining({ startTimestamp: 0 }),
+				}),
+			}),
+		);
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(scrobbleRequests()).toHaveLength(1);
+		expect(
+			scrobbleRequests()[0][0].payload.songs[0].metadata.startTimestamp,
+		).toBe(60);
+		expect(mocks.deleteScrobbles).not.toHaveBeenCalled();
 	});
 
 	it('keeps the recovery entry when the background cannot confirm submission', async () => {
@@ -507,11 +630,80 @@ describe('Controller playback and scrobble recovery', () => {
 		expect(scrobbleRequests()).toHaveLength(1);
 
 		await vi.advanceTimersByTimeAsync(419_000);
-		await update({ isPlaying: false, currentTime: 900 });
-		await update({ isPlaying: true, currentTime: 1 });
+		await update({
+			isPlaying: false,
+			currentTime: 900,
+			playbackStatus: 'ended',
+		});
+		await update({ currentTime: 0, playbackStatus: 'seeking' });
+		await update({ isPlaying: true, currentTime: 1, playbackStatus: null });
 		await vi.advanceTimersByTimeAsync(240_000);
 		expect(scrobbleRequests()).toHaveLength(2);
 		expect(controller.getCurrentSong()).not.toBe(song);
+	});
+
+	it('keeps the original play when a backward seek makes listening time exceed the track duration', async () => {
+		await update({ duration: 240 });
+		const song = controller.getCurrentSong();
+		await vi.advanceTimersByTimeAsync(140_000);
+		await update({ currentTime: 140 });
+		await update({ currentTime: 10 });
+		expect(scrobbleRequests()).toHaveLength(1);
+
+		await vi.advanceTimersByTimeAsync(100_000);
+		await update({ currentTime: 110 });
+		await vi.advanceTimersByTimeAsync(120_000);
+		await update({ currentTime: 230 });
+
+		expect(controller.getCurrentSong()).toBe(song);
+		expect(scrobbleRequests()).toHaveLength(1);
+	});
+
+	it('starts a fresh listening threshold when the same video loops before its duration has elapsed', async () => {
+		await update({ duration: 240 });
+		const song = controller.getCurrentSong();
+		await vi.advanceTimersByTimeAsync(5_000);
+		await update({ currentTime: 239 });
+		await update({ currentTime: 0, isPlaying: false });
+		expect(controller.getCurrentSong()).toBe(song);
+		await update({ currentTime: 1, isPlaying: true });
+
+		expect(controller.getCurrentSong()).not.toBe(song);
+		expect(controller.getCurrentSong()?.flags.isReplaying).toBe(true);
+		await vi.advanceTimersByTimeAsync(119_999);
+		expect(scrobbleRequests()).toHaveLength(0);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(scrobbleRequests()).toHaveLength(1);
+	});
+
+	it('keeps a seek from near the end to the beginning in the same play', async () => {
+		await update();
+		const song = controller.getCurrentSong();
+		await vi.advanceTimersByTimeAsync(119_000);
+		await update({ currentTime: 119 });
+		await update({
+			currentTime: 0,
+			isPlaying: false,
+			playbackStatus: 'seeking',
+		});
+		await update({ currentTime: 1, isPlaying: true, playbackStatus: null });
+		await vi.advanceTimersByTimeAsync(60_000);
+		await update({ currentTime: 61 });
+
+		expect(controller.getCurrentSong()).toBe(song);
+		expect(scrobbleRequests()).toHaveLength(1);
+	});
+
+	it('does not infer a replay from duration alone when the player has no position', async () => {
+		await update({ currentTime: null });
+		const song = controller.getCurrentSong();
+		await vi.advanceTimersByTimeAsync(120_000);
+		await update({ isPlaying: false });
+		await update({ isPlaying: true });
+		await vi.advanceTimersByTimeAsync(60_000);
+
+		expect(controller.getCurrentSong()).toBe(song);
+		expect(scrobbleRequests()).toHaveLength(1);
 	});
 
 	it('caches an unconfirmed first submission and keeps it available for manual recovery', async () => {

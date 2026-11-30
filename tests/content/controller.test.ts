@@ -555,16 +555,16 @@ describe('onStateChanged', () => {
 	it('reprocesses a replayed song without a now playing notification', async () => {
 		const controller = await createController();
 
-		controller.onStateChanged(SONG_STATE);
+		controller.onStateChanged({ ...SONG_STATE, currentTime: 0 });
 		await settle();
 
-		// 100s scrobble point, 200s replay detection
-		await vi.advanceTimersByTimeAsync(201_000);
+		await vi.advanceTimersByTimeAsync(100_000);
 		await settle();
 
 		expect(controller.getMode()).toBe(ControllerMode.Scrobbled);
 
 		mocks.sendContentMessage.mockClear();
+		controller.onStateChanged({ ...SONG_STATE, currentTime: 199 });
 		controller.onStateChanged({ ...SONG_STATE, currentTime: 0 });
 		await settle();
 

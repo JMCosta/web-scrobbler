@@ -192,6 +192,17 @@ Connector.isPlaying = () => {
 	);
 };
 
+Connector.getPlaybackStatus = () => {
+	const video = document.querySelector<HTMLVideoElement>(videoSelector);
+	if (video?.ended) {
+		return 'ended';
+	}
+	// A native loop seeks to the start without emitting an ended event.
+	return video?.seeking && !(video.loop && video.currentTime === 0)
+		? 'seeking'
+		: null;
+};
+
 Connector.getOriginUrl = () => {
 	const videoId = getVideoId();
 

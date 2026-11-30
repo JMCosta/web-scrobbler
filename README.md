@@ -24,11 +24,13 @@ Web Scrobbler helps online music listeners to scrobble their playback history.
 
 This fork improves YouTube scrobbling in background tabs and during rapid track
 changes. It retries failed YouTube Music and category lookups and keeps listening
-time tied to the original play when a video's metadata changes.
+time tied to the original play when a video's metadata changes. It also distinguishes
+replays from seeks, submits saved manual edits after processing, and keeps failed
+Last.fm submissions available for retry.
 
-The packed Opera update is **3.24.0.2**. See the [playback, recovery, and update
-notes](docs/youtube-background-scrobbling.md) for the changes and installation
-steps. The extension-store links below point to the upstream project.
+See the [playback, recovery, and update notes](docs/youtube-background-scrobbling.md)
+for the changes and installation steps. The extension-store links below point to
+the upstream project.
 
 ## Supported Services
 

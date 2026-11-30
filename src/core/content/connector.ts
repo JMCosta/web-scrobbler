@@ -347,6 +347,9 @@ export default class BaseConnector {
 	 */
 	public isPlaying: () => boolean | null | undefined;
 
+	/** Report an ended play or a seek that should not count as a loop. */
+	public getPlaybackStatus: () => State['playbackStatus'] = () => null;
+
 	/**
 	 * Default implementation to check whether a podcast is playing. Only has an
 	 * effect if the user has opted to disable podcast scrobbling.
@@ -651,6 +654,7 @@ export default class BaseConnector {
 		duration: null,
 		currentTime: null,
 		isPlaying: true,
+		playbackStatus: null,
 		trackArt: null,
 		isPodcast: false,
 		originUrl: null,
@@ -840,12 +844,13 @@ export default class BaseConnector {
 			 * events can be emitted REALLY often, we use throttle to set a minimum
 			 * delay between two calls of the state change listener.
 			 *
-			 * Only exception is change in pause/play state which we detect
-			 * immediately so we don't miss a quick play/pause/play or
-			 * pause/play/pause sequence.
+			 * Deliver playback transitions immediately so short pauses, seeks,
+			 * and end-of-play states aren't lost between throttled updates.
 			 */
-			const isPlaying = this.isPlaying();
-			if (isPlaying !== this.currentState.isPlaying) {
+			if (
+				this.isPlaying() !== this.currentState.isPlaying ||
+				this.getPlaybackStatus() !== this.currentState.playbackStatus
+			) {
 				this.stateChangedWorker();
 			} else {
 				this.stateChangedWorkerThrottled();
@@ -916,6 +921,7 @@ export default class BaseConnector {
 				duration: this.getDuration(),
 				currentTime: this.getCurrentTime(),
 				isPlaying: this.isPlaying(),
+				playbackStatus: this.getPlaybackStatus(),
 				isPodcast: this.isPodcast(),
 				originUrl: this.getOriginUrl(),
 				scrobblingDisallowedReason: this.scrobblingDisallowedReason(),

@@ -64,6 +64,9 @@ export interface State extends BaseState {
 	 */
 	isPlaying?: boolean | null;
 
+	/** Player evidence that playback ended or the position is being changed manually. */
+	playbackStatus?: 'ended' | 'seeking' | null;
+
 	/**
 	 * Whether the current track is a podcast episode.
 	 */

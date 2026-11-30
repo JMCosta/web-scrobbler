@@ -615,29 +615,28 @@ async function editCacheScrobbles(
 					) === songId,
 			)
 		: scrobbles()?.filter((scrobble) => scrobble.id === id);
-	const editedScrobbles = filteredScrobbles?.map((scrobble) => {
-		scrobble.song.processed.track = track;
-		scrobble.song.processed.artist = artist;
-		scrobble.song.processed.album = album;
-		scrobble.song.processed.albumArtist = albumArtist;
-		return scrobble;
-	});
+	const editedScrobbles = filteredScrobbles?.map((scrobble) => ({
+		...scrobble,
+		song: {
+			...scrobble.song,
+			processed: {
+				...scrobble.song.processed,
+				track,
+				artist,
+				album,
+				albumArtist,
+			},
+		},
+	}));
 
 	await scrobbleMultipleFromCache(editedScrobbles ?? []);
 }
 
 async function scrobbleMultipleFromCache(scrobbles: CacheScrobble[]) {
-	const scrobblesLimited = scrobbles.slice(0, 50);
-	await scrobbleCache.deleteScrobbles(
-		scrobblesLimited.map((scrobble) => scrobble.id),
-	);
 	try {
 		await sendContentMessage({
-			type: 'scrobble',
-			payload: {
-				songs: scrobblesLimited.map((scrobble) => scrobble.song),
-				currentlyPlaying: false,
-			},
+			type: 'retryCachedScrobbles',
+			payload: scrobbles.slice(0, 50),
 		});
 	} catch (err) {
 		debugLog(err, 'error');
