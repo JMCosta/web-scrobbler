@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => {
 			action: { setIcon: vi.fn(), setTitle: vi.fn() },
 			notifications: {},
 		},
+		getBrowserPreferredTheme: vi.fn<() => Promise<'light' | 'dark'>>(),
 		getChannelDetails: vi.fn(),
 		getChannelBlocklistLabel: vi.fn(),
 		sendPopupMessage: vi.fn(),
@@ -30,7 +31,7 @@ const mocks = vi.hoisted(() => {
 
 vi.mock('webextension-polyfill', () => ({ default: mocks.browser }));
 vi.mock('@/core/background/util', () => ({
-	getBrowserPreferredTheme: async () => 'light',
+	getBrowserPreferredTheme: mocks.getBrowserPreferredTheme,
 	getChannelDetails: mocks.getChannelDetails,
 	getChannelBlocklistLabel: mocks.getChannelBlocklistLabel,
 }));
@@ -98,6 +99,7 @@ describe('Action context menus', () => {
 		});
 		mocks.browser.action.setIcon.mockResolvedValue(undefined);
 		mocks.browser.action.setTitle.mockResolvedValue(undefined);
+		mocks.getBrowserPreferredTheme.mockResolvedValue('light');
 		mocks.getChannelDetails.mockResolvedValue(null);
 		mocks.getChannelBlocklistLabel.mockResolvedValue(null);
 		({ performUpdateAction } = await import('@/core/background/action'));
@@ -194,6 +196,46 @@ describe('Action context menus', () => {
 		expect(mocks.menus.update).not.toHaveBeenCalled();
 		expect(mocks.browser.action.setIcon).toHaveBeenCalledOnce();
 	});
+
+	it.each([
+		[
+			'Chrome/158.0.0.0 OPR/141.0.0.0',
+			'light',
+			ControllerMode.Scrobbled,
+			'light',
+		],
+		[
+			'Chrome/158.0.0.0 OPR/141.0.0.0',
+			'dark',
+			ControllerMode.Scrobbled,
+			'light',
+		],
+		[
+			'Chrome/158.0.0.0 OPR/141.0.0.0',
+			'dark',
+			ControllerMode.Playing,
+			'dark',
+		],
+		['Chrome/158.0.0.0', 'dark', ControllerMode.Scrobbled, 'dark'],
+	] as const)(
+		'uses the right toolbar artwork for %s in %s mode (%s)',
+		async (userAgent, theme, mode, iconTheme) => {
+			vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(userAgent);
+			mocks.getBrowserPreferredTheme.mockResolvedValue(theme);
+
+			await performUpdateAction(tab(mode));
+
+			const icon = `chrome-extension://test/icons/action_${mode.toLowerCase()}`;
+			expect(mocks.browser.action.setIcon).toHaveBeenCalledWith({
+				path: {
+					16: `${icon}_16_${iconTheme}.png`,
+					19: `${icon}_19_${iconTheme}.png`,
+					32: `${icon}_32_${iconTheme}.png`,
+					38: `${icon}_38_${iconTheme}.png`,
+				},
+			});
+		},
+	);
 
 	it('handles creation errors and retries initialization on the next update', async () => {
 		mocks.menus.create.mockImplementationOnce((_properties, callback) => {

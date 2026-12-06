@@ -28,6 +28,9 @@ time tied to the original play when a video's metadata changes. It also distingu
 replays from seeks, submits saved manual edits after processing, and keeps failed
 Last.fm submissions available for retry.
 
+In Opera, the toolbar checkmark for a successful scrobble stays green in both
+light and dark mode.
+
 See the [playback, recovery, and update notes](docs/youtube-background-scrobbling.md)
 for the changes and installation steps. The extension-store links below point to
 the upstream project.

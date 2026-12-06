@@ -120,7 +120,7 @@ async function setAction(tab: ManagerTab): Promise<void> {
 		songstr = `${clonedSong.getArtist()} - ${clonedSong.getTrack()}`;
 	}
 
-	const iconType = await getIconType();
+	const iconType = await getIconType(tab.mode);
 	const iconPath = (resolution: number) =>
 		`icons/action_${tab.mode.toLowerCase()}_${resolution}_${iconType}.png`;
 
@@ -144,11 +144,21 @@ async function setAction(tab: ManagerTab): Promise<void> {
  * Safari has entirely separate icons, and chromium/firefox uses themed icons.
  * Get the type of icon to display
  *
+ * @param mode - Controller mode shown by the toolbar icon.
  * @returns the icon type to display.
  */
-async function getIconType() {
+async function getIconType(mode: ManagerTab['mode']) {
 	if (!browser.notifications) {
 		return 'safari';
+	}
+
+	// Opera's dark toolbar inverts the checkmark with the dark outline.
+	// The light outline keeps the checkmark green in both Opera themes.
+	if (
+		mode === ControllerMode.Scrobbled &&
+		navigator.userAgent.includes(' OPR/')
+	) {
+		return 'light';
 	}
 
 	return getBrowserPreferredTheme();
