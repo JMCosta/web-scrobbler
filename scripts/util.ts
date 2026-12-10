@@ -7,6 +7,7 @@ import { normalizePath } from 'vite';
  */
 enum outputFolder {
 	chrome = 'chrome',
+	opera = 'opera',
 	firefox = 'firefox',
 	safari = 'safariraw',
 }

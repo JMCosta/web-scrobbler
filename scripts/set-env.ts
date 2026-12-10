@@ -8,6 +8,7 @@ if (isDev()) {
 
 switch (releaseTarget) {
 	case 'chrome':
+	case 'opera':
 		process.env.VITE_CHROME = 'true';
 		break;
 	case 'firefox':

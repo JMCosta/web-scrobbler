@@ -1,0 +1,48 @@
+# Changelog
+
+## 3.24.0.8 (Opera) · 2026-12-10
+
+- Added `npm run dist opera` to build a versioned Opera package directory.
+  The manifest uses `3.24.0.8`, and Opera derives the extension ID from the
+  original signing key. The Chromium store build keeps its published ID.
+- Verified that the fork already includes upstream `master` through
+  `f7c16c8c`. The seven commits since the `v3.24.0` tag were integrated in
+  `1146fea2`. This package carries forward the existing playback, recovery,
+  and toolbar fixes from `3.24.0.7`.
+- Updated both locked `cross-spawn` versions to address the critical Windows
+  command-injection advisory in the development toolchain.
+- Gave each connector build its own temporary directory so simultaneous
+  browser builds can complete without interfering with one another.
+
+### Upstream commits since v3.24.0
+
+| Commit     | Change                                                                           |
+| ---------- | -------------------------------------------------------------------------------- |
+| `ac409352` | Updated GRRIF selectors for the site's new theme.                                |
+| `78f98487` | Accepted either TIDAL transport button when checking playback.                   |
+| `60e5e638` | Updated the `tsx` development dependency to 4.23.15.                             |
+| `92d0b8b9` | Resolved the artist for Archive.org items without track artist metadata.         |
+| `a6252f93` | Preserved the current song when artist or track metadata is temporarily missing. |
+| `ac79bca4` | Updated `@web-scrobbler/metadata-filter` to 3.3.0.                               |
+| `f7c16c8c` | Added the ARD Sounds connector.                                                  |
+
+See the [upstream comparison][UpstreamDelta] and the [v3.24.0 release notes][UpstreamRelease].
+
+### Fork fixes carried forward
+
+| Commit     | Change                                                                 |
+| ---------- | ---------------------------------------------------------------------- |
+| `fc2dde25` | Recovered YouTube scrobbles after playback starts in a background tab. |
+| `5dc4c707` | Initialized context menus before handling tab updates.                 |
+| `5c0ca8b1` | Retried failed YouTube Music recognition lookups.                      |
+| `ed597cfa` | Kept recovered scrobbles tied to the original play.                    |
+| `9b5fb472` | Preserved playback and recovery through YouTube metadata changes.      |
+| `5be66278` | Fixed replay and manual-edit handling, and improved Last.fm recovery.  |
+| `d44fcf87` | Kept Opera's successful-scrobble checkmark green.                      |
+
+See the [fork comparison][ForkDelta] and [playback, recovery, and update notes][ForkNotes].
+
+[UpstreamDelta]: https://github.com/web-scrobbler/web-scrobbler/compare/v3.24.0...f7c16c8c153713a8f77631cd6ca55fc3e8382bc8
+[UpstreamRelease]: https://github.com/web-scrobbler/web-scrobbler/releases/tag/v3.24.0
+[ForkDelta]: https://github.com/JMCosta/web-scrobbler/compare/f7c16c8c153713a8f77631cd6ca55fc3e8382bc8...d44fcf8793fcbad4d530e41543fff2f292e11a69
+[ForkNotes]: docs/youtube-background-scrobbling.md

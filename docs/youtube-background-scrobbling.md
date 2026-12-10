@@ -114,17 +114,21 @@ can use different IDs.
 
 1. In `opera://extensions`, note the ID and version of the installed packed copy.
 2. Keep the existing copy installed and open the signed `.crx` as an update.
-   The update must have a higher version and use the same signing key.
-3. Confirm the ID matches the existing copy and the version matches the update.
-   Refresh any open YouTube tabs so they use the updated connector.
+   An update to `3.24.0.8` uses the same signing key as `3.24.0.7`.
+3. Confirm the ID and new version in Opera. Check that the existing settings
+   and scrobble cache are visible, and refresh open YouTube tabs.
 
-For a subsequent local package, build the Chromium extension and prepare a
-copy of `build/chrome`. Set the copy's manifest version to a value
-[higher than the installed version][ManifestVersion] and remove the Chrome
-Web Store `key` field from that copy before packing. In Opera's
-**Pack Extension** dialog, select the built folder and the existing `.pem`
-under **Private key file**. Use that same key for each local update to keep the
-extension ID and its data.
+To rebuild the package, run `npm ci` and then `npm run dist opera`. The build
+writes `build/opera/manifest.json` with the Opera release version and leaves
+the extension's ID to the signing key. The fourth version component in
+`operaManifest` in `manifest.config.ts` must increase for successive builds
+of the same upstream version. Opera requires an update version to be
+[higher than the installed version][ManifestVersion].
+
+In Opera's **Pack Extension** dialog, select `build/opera` and select the
+original `.pem` under **Private key file**. Keep the key outside the source
+checkout and build directory. Reuse it for each update so Opera associates
+the package with the same extension ID and stored data.
 
 If Opera reports **A private key for specified extension already exists**,
 select the existing key in the dialog. Store the `.pem` privately and share

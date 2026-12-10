@@ -31,9 +31,10 @@ Last.fm submissions available for retry.
 In Opera, the toolbar checkmark for a successful scrobble stays green in both
 light and dark mode.
 
-See the [playback, recovery, and update notes](docs/youtube-background-scrobbling.md)
-for the changes and installation steps. The extension-store links below point to
-the upstream project.
+The current packed Opera version is **3.24.0.8**, based on upstream **3.24.0**
+and the commits through `f7c16c8c`. See the [changelog](CHANGELOG.md) for the
+upstream and fork changes, and the [playback and update notes](docs/youtube-background-scrobbling.md)
+for installation steps. The extension-store links below point to upstream.
 
 ## Supported Services
 
@@ -91,6 +92,8 @@ Before building the extension you should install dependencies:
 > npm run dist firefox
 # or
 > npm run dist chrome
+# or (for a locally signed Opera package)
+> npm run dist opera
 # or (requires Xcode (xcrun and xcodebuild))
 > npm run dist safari
 ```
@@ -98,6 +101,7 @@ Before building the extension you should install dependencies:
 The built extension is available in the browser's subdirectory of `build`, such
 as `build/chrome` or `build/firefox`. You can load that directory as an unpacked
 extension. Chromium distribution builds also produce `web-scrobbler-chrome.zip`.
+For Opera, use `build/opera` and follow the [local signing and update instructions](docs/youtube-background-scrobbling.md#updating-an-existing-packed-opera-installation).
 
 The detailed build instruction is available [here][BuildInstructions].
 

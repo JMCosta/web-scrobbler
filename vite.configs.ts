@@ -13,6 +13,7 @@ const dist = resolvePath('build');
 const root = resolvePath('src');
 const builds = {
 	chrome: resolvePath(dist, 'chrome'),
+	opera: resolvePath(dist, 'opera'),
 	firefox: resolvePath(dist, 'firefox'),
 	safari: resolvePath(dist, 'safariraw'),
 	error: resolvePath(dist, 'error'),

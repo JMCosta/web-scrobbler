@@ -3,6 +3,7 @@ import fs from 'fs-extra';
 import {
 	chromeManifest,
 	firefoxManifest,
+	operaManifest,
 	safariManifest,
 } from '../manifest.config';
 import colorLog from './log';
@@ -20,6 +21,9 @@ export default function makeManifest(): PluginOption {
 				switch (releaseTarget) {
 					case 'chrome':
 						writeManifest(resolve, reject, chromeManifest);
+						break;
+					case 'opera':
+						writeManifest(resolve, reject, operaManifest);
 						break;
 					case 'safari':
 						writeManifest(resolve, reject, safariManifest);
