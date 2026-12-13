@@ -33,9 +33,10 @@ light and dark mode.
 
 The current packed Opera version is **3.25.0.1**, based on upstream
 **[3.25.0](https://github.com/web-scrobbler/web-scrobbler/releases/tag/v3.25.0)**.
-See the [changelog](CHANGELOG.md) for the
-upstream and fork changes, and the [playback and update notes](docs/youtube-background-scrobbling.md)
-for installation steps. The extension-store links below point to upstream.
+See the [changelog](CHANGELOG.md) for the upstream changes and compatibility
+review. If you already use the signed Opera package, [check the extension ID
+and update in place](docs/youtube-background-scrobbling.md#updating-an-existing-packed-opera-installation)
+to keep your settings and scrobble cache. The store links below point to upstream.
 
 ## Supported Services
 

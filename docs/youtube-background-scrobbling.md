@@ -112,15 +112,23 @@ can use different IDs.
 
 ### Updating an existing packed Opera installation
 
-1. In `opera://extensions`, note the ID and version of the installed packed copy.
-2. Keep the existing copy installed and open the signed `.crx` as an update.
-   An update to `3.25.0.1` uses the same signing key as `3.24.0.8`.
+1. In `opera://extensions`, check the ID of the installed packed copy.
+   Both `3.24.0.8` and `3.25.0.1` use `nijkgakbgagljabehedhnhgdfebkhoed`.
+   If the ID differs, stop and check which build you have. Opera stores
+   settings and the scrobble cache separately for each ID.
+2. Keep the existing copy installed and open the signed
+   `Web-Scrobbler-Fork-3.25.0.1-Opera.crx` as an update.
 3. Confirm the ID and new version in Opera. Check that the existing settings
    and scrobble cache are visible, and refresh open YouTube tabs.
 
-To rebuild the package, run `npm ci` and then `npm run dist opera`. The build
-writes `build/opera/manifest.json` with the Opera release version and leaves
-the extension's ID to the signing key. The fourth version component in
+### Rebuilding and signing the Opera package
+
+Run `npm ci` and then `npm run dist opera`. If npm blocks the install script
+for `canvas` and the build reports a missing `canvas.node`, run
+`npm --prefix node_modules/canvas run install` and retry the build.
+
+The build writes the Opera release version to `build/opera/manifest.json`.
+The signing key determines the extension ID. The fourth version component in
 `operaManifest` in `manifest.config.ts` must increase for successive builds
 of the same upstream version. Opera requires an update version to be
 [higher than the installed version][ManifestVersion].
@@ -177,12 +185,31 @@ appeared alongside successful resource loading.
 
 ## Verification
 
-Run the automated checks with:
+### Opera 3.25.0.1 release checks
+
+At commit `90a90cfb`, all 2,351 tests across 17 files passed. TypeScript,
+lint and the Opera distribution build also passed. At release time,
+`npm audit --omit=dev` reported no findings. The full audit reported
+16 moderate findings in development dependencies.
+
+The CRX3 signatures for `3.24.0.8` and `3.25.0.1` verified against the same public key.
+Only the version changed in the manifest. All 563 files in the signed CRX
+matched the Opera build directory and distribution ZIP byte for byte.
+The checks did not include an in-place Opera upgrade or live Last.fm playback.
+
+SHA-256 of `Web-Scrobbler-Fork-3.25.0.1-Opera.crx`
+
+```text
+a1ad37aba2ddcd12684092921de5f92c01e6500341f45e5dc4dd74d4b81bd522
+```
+
+### Running the checks
 
 ```sh
 npm run test -- --run
 npm run checkts
 npm run lint
+npm run dist opera
 npm run dist chrome
 ```
 

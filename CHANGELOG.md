@@ -7,9 +7,22 @@
   embedded frames from starting webhook authorization.
 - Updated Vite's locked esbuild dependency to 0.28.2 for the
   [Windows development server advisory](https://github.com/advisories/GHSA-g7r4-m6w7-qqqr).
-- Kept the fork's YouTube playback and replay handling, Last.fm recovery
-  and green Opera checkmark. The Opera build starts at revision 1 for
-  this upstream version.
+- Started the Opera build at revision 1 for the new upstream version.
+  The signed package keeps the extension ID from `3.24.0.8`.
+
+### Compatibility with 3.24.0.8
+
+The fork (`797103af`) and upstream (`3636c747`) shared a common ancestor
+at `f7c16c8c`. The only file both sides changed was `package-lock.json`.
+Both pinned `cross-spawn` to the same versions, 7.1.2 and 6.0.10.
+The shared history also included the fix for missing artist or track
+metadata (`a6252f93`).
+
+Upstream changed connector registration and webhook authorization. The
+merge (`90a90cfb`) left the fork's YouTube playback, replay detection,
+metadata editing, Last.fm recovery, scrobble cache and green toolbar
+checkmark code unchanged. See the [Opera release checks](docs/youtube-background-scrobbling.md#opera-32501-release-checks)
+for test results and the signed package checksum.
 
 ## 3.24.0.8 (Opera) · 2026-12-10
 
