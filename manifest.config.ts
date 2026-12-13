@@ -79,7 +79,7 @@ export const chromeManifest: Manifest.WebExtensionManifest & { key: string } = {
 export const operaManifest: Manifest.WebExtensionManifest = {
 	...chromiumManifest,
 	// The locally signed Opera package gets its ID from the signing key.
-	version: `${pkg.version}.8`,
+	version: `${pkg.version}.1`,
 };
 
 /**

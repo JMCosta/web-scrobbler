@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.25.0.1 (Opera) · 2026-12-13
+
+- Merged [upstream 3.25.0](https://github.com/web-scrobbler/web-scrobbler/releases/tag/v3.25.0).
+  This adds nine connectors, updates existing connectors and prevents
+  embedded frames from starting webhook authorization.
+- Updated Vite's locked esbuild dependency to 0.28.2 for the
+  [Windows development server advisory](https://github.com/advisories/GHSA-g7r4-m6w7-qqqr).
+- Kept the fork's YouTube playback and replay handling, Last.fm recovery
+  and green Opera checkmark. The Opera build starts at revision 1 for
+  this upstream version.
+
 ## 3.24.0.8 (Opera) · 2026-12-10
 
 - Added `npm run dist opera` to build a versioned Opera package directory.

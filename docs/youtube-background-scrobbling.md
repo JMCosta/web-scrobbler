@@ -114,7 +114,7 @@ can use different IDs.
 
 1. In `opera://extensions`, note the ID and version of the installed packed copy.
 2. Keep the existing copy installed and open the signed `.crx` as an update.
-   An update to `3.24.0.8` uses the same signing key as `3.24.0.7`.
+   An update to `3.25.0.1` uses the same signing key as `3.24.0.8`.
 3. Confirm the ID and new version in Opera. Check that the existing settings
    and scrobble cache are visible, and refresh open YouTube tabs.
 
