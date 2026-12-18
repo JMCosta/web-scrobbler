@@ -1,97 +1,114 @@
-import type { SCROBBLE_CACHE } from './browser-storage';
-import { CustomStorage } from './custom-storage';
-import type { CacheScrobble, CacheScrobbleData, DataModels } from './wrapper';
+import { getStorage, SCROBBLE_CACHE } from './browser-storage';
+import { ScrobbleStatus } from './wrapper';
+import type { CacheScrobble, CacheScrobbleData } from './wrapper';
 
-type K = typeof SCROBBLE_CACHE;
-type V = DataModels[K];
-type T = Record<K, V>;
+const storage = getStorage(SCROBBLE_CACHE);
+const historyLimit = 1000;
 
-export default abstract class ScrobbleCacheModel extends CustomStorage<K> {
-	public abstract getScrobbleCacheStorage(): Promise<CacheScrobble[] | null>;
-	public abstract getScrobbleCacheStorageLocking(): Promise<
-		CacheScrobble[] | null
-	>;
-	public abstract saveScrobbleCacheToStorage(data: T[K]): Promise<void>;
-	public abstract saveScrobbleCacheToStorageLocking(
-		data: T[K],
-	): Promise<void>;
-	private MAX_SCROBBLE_CACHE_SIZE = 1000;
-
-	/**
-	 * Update retried entries that still match their original cache records.
-	 *
-	 * @param originals - Original cache entries
-	 * @param updates - Retry results in the same order
-	 */
-	async replaceScrobbles(
-		originals: CacheScrobble[],
-		updates: CacheScrobbleData[],
-	): Promise<void> {
-		const byId = new Map(
-			originals.map((original, index) => [
-				original.id,
-				{ original, update: updates[index] },
-			]),
-		);
-		const storageData = (await this.getScrobbleCacheStorageLocking()) ?? [];
-		await this.saveScrobbleCacheToStorageLocking(
-			storageData.map((entry) => {
-				const retry = byId.get(entry.id);
-				if (
-					!retry ||
-					JSON.stringify(entry) !== JSON.stringify(retry.original)
-				) {
-					return entry;
-				}
-				return { ...retry.update, id: entry.id };
-			}),
-		);
+// Keep failed submissions even if the whole history is pending. Reclaim
+// successful plays first, then blocked or unrecognized tracks, oldest first.
+function trim(entries: CacheScrobble[]): CacheScrobble[] {
+	let excess = entries.length - historyLimit;
+	if (excess <= 0) {
+		return entries;
 	}
-
-	/**
-	 * Save scrobble to the storage.
-	 *
-	 * @param scrobble - {@link CacheScrobbleData} to save
-	 *
-	 * @returns the id of the new scrobble
-	 */
-	async pushScrobble(scrobble: CacheScrobbleData): Promise<number> {
-		const storageData = await this.getScrobbleCacheStorageLocking();
-		if (storageData === null) {
-			await this.saveScrobbleCacheToStorageLocking([
-				{
-					...scrobble,
-					id: 1,
-				},
-			]);
-			return 1;
+	const remaining = entries.filter(({ status }) => {
+		if (excess > 0 && status === ScrobbleStatus.SUCCESSFUL) {
+			excess--;
+			return false;
 		}
-
-		const id = (storageData.at(-1)?.id ?? 0) + 1;
-		storageData.push({
-			...scrobble,
-			id,
-		});
-
-		// limit how much we store
-		await this.saveScrobbleCacheToStorageLocking(
-			storageData.slice(-this.MAX_SCROBBLE_CACHE_SIZE),
-		);
-		return id;
+		return true;
+	});
+	if (excess <= 0) {
+		return remaining;
 	}
+	return remaining.filter(({ status }) => {
+		if (
+			excess > 0 &&
+			(status === ScrobbleStatus.INVALID ||
+				status === ScrobbleStatus.DISALLOWED)
+		) {
+			excess--;
+			return false;
+		}
+		return true;
+	});
+}
 
-	async deleteScrobbles(ids: number[]): Promise<void> {
-		const storageData = await this.getScrobbleCacheStorageLocking();
-		if (!storageData) {
+// Share one read and write with other appends arriving while the read is
+// pending. Never wait for a batching timer or acknowledge before the write.
+let pendingAppend:
+	| { entries: CacheScrobble[]; saved: Promise<void> }
+	| undefined;
+
+export async function appendScrobbles(entries: CacheScrobbleData[]) {
+	const additions = entries.map((entry) => ({
+		...entry,
+		id: crypto.randomUUID(),
+	}));
+	if (additions.length === 0) {
+		return [];
+	}
+	if (pendingAppend) {
+		pendingAppend.entries.push(...additions);
+		await pendingAppend.saved;
+	} else {
+		const batch = [...additions];
+		const closeBatch = () => {
+			if (pendingAppend?.entries === batch) {
+				pendingAppend = undefined;
+			}
+		};
+		const saved = storage
+			.mutate((stored) => {
+				closeBatch();
+				return trim([...(stored ?? []), ...batch]);
+			})
+			.finally(closeBatch);
+		pendingAppend = { entries: batch, saved };
+		await saved;
+	}
+	return additions.map(({ id }) => id);
+}
+
+export async function deleteScrobbles(ids: CacheScrobble['id'][]) {
+	// Do not let a later append jump ahead of a queued delete.
+	pendingAppend = undefined;
+	const removed = new Set(ids);
+	await storage.mutate((stored) => {
+		const retained = stored?.filter((entry) => !removed.has(entry.id));
+		return retained?.length === stored?.length ? undefined : retained;
+	});
+}
+
+/** A deleted or edited record must not be revived by a late network reply. */
+export async function replaceScrobbles(
+	originals: CacheScrobble[],
+	updates: CacheScrobbleData[],
+) {
+	pendingAppend = undefined;
+	const byId = new Map(
+		originals.map((original, index) => [
+			original.id,
+			{ original, update: updates[index] },
+		]),
+	);
+	await storage.mutate((stored) => {
+		if (!stored) {
 			return;
 		}
-		const scrobbleIdMap = new Map<number, boolean>();
-		for (const id of ids) {
-			scrobbleIdMap.set(id, true);
-		}
-
-		await this.saveScrobbleCacheToStorageLocking(
-			storageData.filter((e) => scrobbleIdMap.get(e.id) !== true),
-		);
-	}
+		let changed = false;
+		const updated = stored.map((entry) => {
+			const retry = byId.get(entry.id);
+			if (
+				!retry ||
+				JSON.stringify(entry) !== JSON.stringify(retry.original)
+			) {
+				return entry;
+			}
+			changed = true;
+			return { ...retry.update, id: entry.id };
+		});
+		return changed ? trim(updated) : undefined;
+	});
 }

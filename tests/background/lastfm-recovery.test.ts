@@ -8,7 +8,13 @@ import {
 import LastFmScrobbler from '@/core/scrobbler/lastfm/lastfm-scrobbler';
 import { ServiceCallResult } from '@/core/object/service-call-result';
 import Song from '@/core/object/song';
-import { getScrobblerStorage } from '@/core/storage/browser-storage';
+import {
+	getScrobblerStorage,
+	getStorage,
+	SCROBBLE_CACHE,
+} from '@/core/storage/browser-storage';
+import scrobbleService from '@/core/object/scrobble-service';
+import * as cacheModel from '@/core/storage/scrobble-cache.model';
 import scrobbleCache from '@/core/storage/scrobble-cache';
 import { ScrobbleStatus } from '@/core/storage/wrapper';
 
@@ -124,7 +130,11 @@ describe('Last.fm scrobble recovery', () => {
 			String(song.metadata.startTimestamp),
 		);
 		expect(await scrobbleCache.getScrobbleCacheStorage()).toEqual([
-			{ ...entries[0], status: ScrobbleStatus.SUCCESSFUL },
+			{
+				...entries[0],
+				pendingServices: undefined,
+				status: ScrobbleStatus.SUCCESSFUL,
+			},
 		]);
 	});
 
@@ -151,7 +161,11 @@ describe('Last.fm scrobble recovery', () => {
 		await retryCachedScrobbles(entries);
 		expect(await scrobbleCache.getScrobbleCacheStorage()).toEqual([
 			{ ...entries[0], status: ScrobbleStatus.IGNORED },
-			{ ...entries[1], status: ScrobbleStatus.SUCCESSFUL },
+			{
+				...entries[1],
+				pendingServices: undefined,
+				status: ScrobbleStatus.SUCCESSFUL,
+			},
 		]);
 	});
 
@@ -181,7 +195,11 @@ describe('Last.fm scrobble recovery', () => {
 		);
 		expect(searchParams.has('timestamp[1]')).toBe(false);
 		expect(await scrobbleCache.getScrobbleCacheStorage()).toEqual([
-			{ ...entries[0], status: ScrobbleStatus.SUCCESSFUL },
+			{
+				...entries[0],
+				pendingServices: undefined,
+				status: ScrobbleStatus.SUCCESSFUL,
+			},
 			entries[1],
 		]);
 	});
@@ -254,5 +272,111 @@ describe('Last.fm scrobble recovery', () => {
 		await vi.advanceTimersByTimeAsync(15_000);
 		await result;
 		expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true);
+	});
+
+	it('retries only the failed destinations even when different services accepted different tracks', async () => {
+		const webhook = scrobbleService.getScrobblerByLabel('Webhook')!;
+		const send = vi
+			.spyOn(webhook, 'scrobble')
+			.mockResolvedValueOnce([
+				ServiceCallResult.ERROR_OTHER,
+				ServiceCallResult.RESULT_OK,
+			])
+			.mockResolvedValueOnce([ServiceCallResult.RESULT_OK]);
+		scrobbleService.bindScrobbler(webhook);
+		try {
+			const songs = [makeSong('A'), makeSong('B', 1790000010)];
+			fetchMock
+				.mockResolvedValueOnce(
+					Response.json({
+						scrobbles: {
+							'@attr': { accepted: 1, ignored: 1 },
+							scrobble: songs.map((song, index) => ({
+								timestamp: String(song.metadata.startTimestamp),
+								ignoredMessage: { code: index ? '2' : '0' },
+							})),
+						},
+					}),
+				)
+				.mockResolvedValueOnce(acceptedScrobbles());
+			await scrobble(songs, true);
+			const entries = (await scrobbleCache.getScrobbleCacheStorage())!;
+			expect(entries).toMatchObject([
+				{ pendingServices: ['Webhook'] },
+				{ pendingServices: ['Last.fm'] },
+			]);
+			scrobbleService.unbindScrobbler(webhook);
+			await retryCachedScrobbles(entries);
+			expect(send).toHaveBeenCalledOnce();
+			expect(
+				(await scrobbleCache.getScrobbleCacheStorage())?.[0].status,
+			).toBe(ScrobbleStatus.ERROR);
+			scrobbleService.bindScrobbler(webhook);
+			await retryCachedScrobbles(entries);
+			expect(
+				send.mock.calls[1][0].map((song) => song.parsed.track),
+			).toEqual(['A']);
+			expect(fetchMock).toHaveBeenCalledTimes(2);
+			const params = new URL(String(fetchMock.mock.calls[1][0]))
+				.searchParams;
+			expect(params.get('track[0]')).toBe('B');
+			expect(params.has('track[1]')).toBe(false);
+			expect(
+				(await scrobbleCache.getScrobbleCacheStorage())?.map(
+					(entry) => entry.status,
+				),
+			).toEqual([ScrobbleStatus.SUCCESSFUL, ScrobbleStatus.SUCCESSFUL]);
+		} finally {
+			send.mockRestore();
+			scrobbleService.unbindScrobbler(webhook);
+		}
+	});
+
+	it('retries 101 legacy plays in order and leaves only a failed middle batch for another retry', async () => {
+		const entries = Array.from({ length: 101 }, (_, id) => ({
+			song: makeSong(`Track ${id}`, 1790000000 + id).getCloneableData(),
+			status: ScrobbleStatus.ERROR,
+			id,
+		}));
+		await getStorage(SCROBBLE_CACHE).set(entries);
+		fetchMock
+			.mockResolvedValueOnce(acceptedScrobbles(50))
+			.mockRejectedValueOnce(new Error('Offline'))
+			.mockResolvedValueOnce(acceptedScrobbles());
+		await retryCachedScrobbles([...entries].reverse());
+		const updated = (await scrobbleCache.getScrobbleCacheStorage())!;
+		expect(
+			updated
+				.filter((entry) => entry.status === ScrobbleStatus.ERROR)
+				.map((entry) => entry.id),
+		).toEqual(entries.slice(50, 100).map((e) => e.id));
+		expect(
+			fetchMock.mock.calls.map(([url]) =>
+				new URL(String(url)).searchParams.get('timestamp[0]'),
+			),
+		).toEqual(['1790000000', '1790000050', '1790000100']);
+		fetchMock.mockResolvedValueOnce(acceptedScrobbles(50));
+		await retryCachedScrobbles(entries);
+		expect(fetchMock).toHaveBeenCalledTimes(4);
+		expect(
+			(await scrobbleCache.getScrobbleCacheStorage())?.every(
+				(entry) => entry.status === ScrobbleStatus.SUCCESSFUL,
+			),
+		).toBe(true);
+	});
+	it('reports failure to persist an accepted play separately', async () => {
+		fetchMock.mockResolvedValueOnce(acceptedScrobbles());
+		const fail = vi
+			.spyOn(cacheModel, 'appendScrobbles')
+			.mockRejectedValueOnce(new Error('Quota'));
+		try {
+			await expect(scrobble([makeSong()], true)).rejects.toMatchObject({
+				results: [[ServiceCallResult.RESULT_OK]],
+				message: 'Unable to save scrobble history',
+			});
+			expect(fetchMock).toHaveBeenCalledOnce();
+		} finally {
+			fail.mockRestore();
+		}
 	});
 });

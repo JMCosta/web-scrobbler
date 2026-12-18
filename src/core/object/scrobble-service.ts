@@ -10,7 +10,10 @@ import type { BaseSong } from '@/core/object/song';
 import type { ScrobblerSongInfo } from '@/core/scrobbler/base-scrobbler';
 import type ClonedSong from './cloned-song';
 import { debugLog } from '../content/util';
-import scrobbleCache from '../storage/scrobble-cache';
+import {
+	appendScrobbles,
+	replaceScrobbles,
+} from '../storage/scrobble-cache.model';
 import { getScrobbleStatus } from '../storage/wrapper';
 import type { CacheScrobble } from '../storage/wrapper';
 
@@ -56,6 +59,16 @@ function isScrobblerInArray(scrobbler: Scrobbler, array: Scrobbler[]) {
 	return array.some((s) => {
 		return s.getLabel() === scrobbler.getLabel();
 	});
+}
+
+/** The service replied, but local persistence failed. Keep the two outcomes separate. */
+export class CacheWriteError extends Error {
+	constructor(
+		public readonly results: ServiceCallResult[][],
+		cause: unknown,
+	) {
+		super('Unable to save scrobble history', { cause });
+	}
 }
 
 class ScrobbleService {
@@ -231,41 +244,80 @@ class ScrobbleService {
 		}
 		debugLog(`Send "scrobble" request: ${this.boundScrobblers.length}`);
 
-		const res = await Promise.all(
-			this.boundScrobblers.map(async (scrobbler) => {
-				// Forward result (including errors) to caller
-				let serviceResults: ServiceCallResult[];
-				try {
-					serviceResults = await scrobbler.scrobble(
-						songs.map(scrobbler.applyFilter),
-						currentlyPlaying,
-					);
-				} catch (error) {
-					const result = await this.processErrorResult(
-						scrobbler,
-						Array.isArray(error) ? error[0] : error,
-					);
-					return songs.map(() => result);
-				}
-				return songs.map(
-					(_, index) =>
-						serviceResults[index] ?? ServiceCallResult.ERROR_OTHER,
+		// Freeze the destination order before an auth error can unbind a service.
+		const services = new Map(
+			this.boundScrobblers.map((service) => [
+				service.getLabel(),
+				service,
+			]),
+		);
+		const activeLabels = [...services.keys()];
+		const targets = songs.map(
+			(_, index) =>
+				cachedScrobbles?.[index].pendingServices ?? activeLabels,
+		);
+		const labels = [...new Set(targets.flat())];
+		const results = await Promise.all(
+			labels.map(async (label) => {
+				const scrobbler = services.get(label);
+				const indices = songs.flatMap((_, index) =>
+					targets[index].includes(label) ? [index] : [],
 				);
+				// A previously accepted destination has no work for this play.
+				const row = targets.map(
+					(destinations): ServiceCallResult =>
+						destinations.length
+							? ServiceCallResult.RESULT_OK
+							: ServiceCallResult.ERROR_AUTH,
+				);
+				let replies: ServiceCallResult[];
+				if (!scrobbler) {
+					replies = indices.map(() => ServiceCallResult.ERROR_AUTH);
+				} else {
+					try {
+						replies = await scrobbler.scrobble(
+							indices.map((index) =>
+								scrobbler.applyFilter(songs[index]),
+							),
+							currentlyPlaying,
+						);
+					} catch (error) {
+						const result = await this.processErrorResult(
+							scrobbler,
+							Array.isArray(error) ? error[0] : error,
+						);
+						replies = indices.map(() => result);
+					}
+				}
+				indices.forEach((index, position) => {
+					row[index] =
+						replies[position] ?? ServiceCallResult.ERROR_OTHER;
+				});
+				return row;
 			}),
 		);
-		const results = res.length
-			? res
-			: [songs.map(() => ServiceCallResult.ERROR_AUTH)];
-		const entries = songs.map((song, index) => ({
-			song: song.getCloneableData(),
-			status: getScrobbleStatus(results, index),
-		}));
-		if (cachedScrobbles) {
-			await scrobbleCache.replaceScrobbles(cachedScrobbles, entries);
-		} else {
-			for (const entry of entries) {
-				await scrobbleCache.pushScrobble(entry);
+		if (!results.length) {
+			results.push(songs.map(() => ServiceCallResult.ERROR_AUTH));
+		}
+		const entries = songs.map((song, index) => {
+			const pendingServices = labels.filter(
+				(_, service) =>
+					results[service][index] !== ServiceCallResult.RESULT_OK,
+			);
+			return {
+				song: song.getCloneableData(),
+				status: getScrobbleStatus(results, index),
+				...(pendingServices.length ? { pendingServices } : {}),
+			};
+		});
+		try {
+			if (cachedScrobbles) {
+				await replaceScrobbles(cachedScrobbles, entries);
+			} else {
+				await appendScrobbles(entries);
 			}
+		} catch (error) {
+			throw new CacheWriteError(results, error);
 		}
 
 		return results;

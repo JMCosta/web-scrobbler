@@ -1,5 +1,20 @@
 # Changelog
 
+## 3.25.0.2 (Opera) · 2026-12-18
+
+- Merged 15 upstream commits through [767901d0](https://github.com/web-scrobbler/web-scrobbler/commit/767901d098be305548de3f8a1b8dba2508d9fd33),
+  including five new connectors and fixes for YouTube, Bandcamp and other sites.
+  Octo now falls back to the player when Media Session is unavailable.
+- Kept the YouTube background playback fix and added the homepage guard.
+  YouTube ads no longer count toward listening time or appear in Disallowed
+  Scrobbles. The active mini-player remains supported.
+- Serialized cache changes in the background worker and combined simultaneous
+  appends. New play IDs cannot be reused after a deletion. Storage failures
+  are reported to the caller.
+- Retry only pending services for new submissions, process selections larger
+  than 50 plays and preserve failed submissions when trimming history.
+  See [cache recovery and Opera update instructions](docs/youtube-background-scrobbling.md).
+
 ## 3.25.0.1 (Opera) · 2026-12-13
 
 - Merged [upstream 3.25.0](https://github.com/web-scrobbler/web-scrobbler/releases/tag/v3.25.0).

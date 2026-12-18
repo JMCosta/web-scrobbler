@@ -85,20 +85,18 @@ export async function getChannelBlocklistLabel(
 	return blocklist[channelId];
 }
 
-/**
- * Unlock state management storage.
- */
-export function unlockState(): void {
-	return state.unlock();
-}
-
-/**
- * Set state
- *
- * @param data - new state
- */
-export async function setState(data: StateManagement): Promise<void> {
-	return state.setLocking(data);
+/** Apply a single update while holding the state queue. */
+export async function mutateState(
+	change: (
+		current: StateManagement,
+	) => Promise<StateManagement> | StateManagement,
+): Promise<StateManagement> {
+	let result!: StateManagement;
+	await state.mutate(async (current) => {
+		result = await change(current ?? DEFAULT_STATE);
+		return result;
+	});
+	return result;
 }
 
 /**
@@ -193,16 +191,6 @@ export async function getCurrentTabId() {
 export async function getCurrentTab(): Promise<ManagerTab> {
 	const curState = (await state.get()) ?? DEFAULT_STATE;
 	return getActiveTabDetails(curState.activeTabs);
-}
-
-/**
- * Helper that fetches current state, and returns base object if nothing is fetched. Locking.
- *
- * @returns current state
- */
-export async function getState(): Promise<StateManagement> {
-	const curState = (await state.getLocking()) ?? DEFAULT_STATE;
-	return curState;
 }
 
 /**

@@ -14,11 +14,7 @@ export default class BlockedTags {
 	 * Sets default values to blocklist if necessary
 	 */
 	private async setupDefaultBlocklist() {
-		let data = await this.storage.getLocking();
-		if (!data) {
-			data = {};
-		}
-		await this.storage.setLocking(data);
+		await this.storage.mutate((stored) => stored ?? {});
 	}
 
 	/**
@@ -43,46 +39,45 @@ export default class BlockedTags {
 			return;
 		}
 		await this.isReady;
-		const data = await this.storage.getLocking();
-		const artist = song.getArtist();
-		const track = song.getTrack();
-		if (!data || !artist || !track) {
-			this.storage.unlock();
-			return;
-		}
-		if (!data[artist]) {
-			data[artist] = {
-				tracks: {},
-				albums: {},
-			};
-		}
-		switch (type) {
-			case 'artist': {
-				data[artist].disabled = true;
-				break;
+		await this.storage.mutate((data) => {
+			const artist = song.getArtist();
+			const track = song.getTrack();
+			if (!data || !artist || !track) {
+				return;
 			}
-			case 'album': {
-				const album = song.getAlbum();
-				const albumArtist = song.getAlbumArtist() || artist;
-				if (!album) {
-					this.storage.unlock();
-					return;
+			if (!data[artist]) {
+				data[artist] = {
+					tracks: {},
+					albums: {},
+				};
+			}
+			switch (type) {
+				case 'artist': {
+					data[artist].disabled = true;
+					break;
 				}
-				if (!data[albumArtist]) {
-					data[albumArtist] = {
-						tracks: {},
-						albums: {},
-					};
+				case 'album': {
+					const album = song.getAlbum();
+					const albumArtist = song.getAlbumArtist() || artist;
+					if (!album) {
+						return;
+					}
+					if (!data[albumArtist]) {
+						data[albumArtist] = {
+							tracks: {},
+							albums: {},
+						};
+					}
+					data[albumArtist].albums[album] = true;
+					break;
 				}
-				data[albumArtist].albums[album] = true;
-				break;
+				case 'track': {
+					data[artist].tracks[track] = true;
+					break;
+				}
 			}
-			case 'track': {
-				data[artist].tracks[track] = true;
-				break;
-			}
-		}
-		await this.storage.setLocking(data);
+			return data;
+		});
 	}
 
 	/**
@@ -102,32 +97,32 @@ export default class BlockedTags {
 		if (!artist || !track) {
 			return;
 		}
-		const data = await this.storage.getLocking();
-		if (!data) {
-			this.storage.unlock();
-			return;
-		}
-		switch (type) {
-			case 'artist': {
-				delete data[artist]?.disabled;
-				break;
+		await this.storage.mutate((data) => {
+			if (!data) {
+				return;
 			}
-			case 'album': {
-				const albumArtist = song.getAlbumArtist() || artist;
-				const album = song.getAlbum();
-				if (!album) {
-					return;
+			switch (type) {
+				case 'artist': {
+					delete data[artist]?.disabled;
+					break;
 				}
-				delete data[albumArtist]?.albums[album];
-				break;
+				case 'album': {
+					const albumArtist = song.getAlbumArtist() || artist;
+					const album = song.getAlbum();
+					if (!album) {
+						return;
+					}
+					delete data[albumArtist]?.albums[album];
+					break;
+				}
+				case 'track': {
+					delete data[artist]?.tracks[track];
+					break;
+				}
 			}
-			case 'track': {
-				delete data[artist]?.tracks[track];
-				break;
-			}
-		}
 
-		await this.storage.setLocking(data);
+			return data;
+		});
 	}
 
 	/**

@@ -31,8 +31,8 @@ Last.fm submissions available for retry.
 In Opera, the toolbar checkmark for a successful scrobble stays green in both
 light and dark mode.
 
-The current packed Opera version is **3.25.0.1**, based on upstream
-**[3.25.0](https://github.com/web-scrobbler/web-scrobbler/releases/tag/v3.25.0)**.
+The current packed Opera version is **3.25.0.2**, with upstream changes through
+[767901d0](https://github.com/web-scrobbler/web-scrobbler/commit/767901d098be305548de3f8a1b8dba2508d9fd33).
 See the [changelog](CHANGELOG.md) for the upstream changes and compatibility
 review. If you already use the signed Opera package, [check the extension ID
 and update in place](docs/youtube-background-scrobbling.md#updating-an-existing-packed-opera-installation)

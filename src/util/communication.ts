@@ -4,7 +4,11 @@ import type { ControllerModeStr } from '@/core/object/controller/controller';
 import type { ServiceCallResult } from '@/core/object/service-call-result';
 import type { CloneableSong } from '@/core/object/song';
 import type { ScrobblerSongInfo } from '@/core/scrobbler/base-scrobbler';
-import type { CacheScrobble, ManagerTab } from '@/core/storage/wrapper';
+import type {
+	CacheScrobble,
+	CacheScrobbleData,
+	ManagerTab,
+} from '@/core/storage/wrapper';
 import browser from 'webextension-polyfill';
 
 /**
@@ -82,7 +86,17 @@ interface ContentCommunications {
 			songs: CloneableSong[];
 			currentlyPlaying: boolean;
 		};
-		response: ServiceCallResult[][];
+		response:
+			| ServiceCallResult[][]
+			| { cacheWriteFailed: true; results: ServiceCallResult[][] };
+	};
+	appendCacheEntry: {
+		payload: CacheScrobbleData;
+		response: CacheScrobble['id'];
+	};
+	deleteCacheEntries: {
+		payload: CacheScrobble['id'][];
+		response: void;
 	};
 	retryCachedScrobbles: {
 		payload: CacheScrobble[];

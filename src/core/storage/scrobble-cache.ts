@@ -1,50 +1,47 @@
-import { SCROBBLE_CACHE } from './browser-storage';
-import type { CacheScrobble, DataModels } from './wrapper';
-import type StorageWrapper from './wrapper';
-import * as BrowserStorage from './browser-storage';
-import ScrobbleCacheModel from './scrobble-cache.model';
+import { sendContentMessage } from '@/util/communication';
+import { getStorage, SCROBBLE_CACHE } from './browser-storage';
+import {
+	ScrobbleStatus,
+	type CacheScrobble,
+	type CacheScrobbleData,
+} from './wrapper';
 
-type K = typeof SCROBBLE_CACHE;
-type V = DataModels[K];
-type T = Record<K, V>;
+const storage = getStorage(SCROBBLE_CACHE);
 
-class ScrobbleCacheImpl extends ScrobbleCacheModel {
-	private scrobbleCacheStorage = this.getStorage();
-
-	public init() {
-		this._init(
-			BrowserStorage.getLocalStorage(BrowserStorage.SCROBBLE_CACHE),
+export default {
+	async getScrobbleCacheStorage() {
+		const entries = await storage.get();
+		// Old builds saved some YouTube ads as recoverable songs. Keep them
+		// out of both the Options list and the background retry lookup.
+		return (
+			entries?.filter(
+				({ status, song }) =>
+					!(
+						status === ScrobbleStatus.DISALLOWED &&
+						song.connector.id === 'youtube' &&
+						song.parsed.scrobblingDisallowedReason === 'IsAd'
+					),
+			) ?? null
 		);
+	},
+	pushScrobble: (entry: CacheScrobbleData) =>
+		sendContentMessage({ type: 'appendCacheEntry', payload: entry }),
+	deleteScrobbles: (ids: CacheScrobble['id'][]) =>
+		sendContentMessage({ type: 'deleteCacheEntries', payload: ids }),
+};
 
-		// #v-ifdef VITE_DEV
-		void this.scrobbleCacheStorage.debugLog();
-		// #v-endif
-	}
-
-	/** @override */
-	async getScrobbleCacheStorage(): Promise<CacheScrobble[] | null> {
-		return this.scrobbleCacheStorage.get();
-	}
-
-	/** @override */
-	async getScrobbleCacheStorageLocking(): Promise<CacheScrobble[] | null> {
-		return this.scrobbleCacheStorage.getLocking();
-	}
-
-	/** @override */
-	async saveScrobbleCacheToStorage(data: T[K]): Promise<void> {
-		return await this.scrobbleCacheStorage.set(data);
-	}
-
-	/** @override */
-	async saveScrobbleCacheToStorageLocking(data: T[K]): Promise<void> {
-		return await this.scrobbleCacheStorage.setLocking(data);
-	}
-
-	/** @override */
-	getStorage(): StorageWrapper<K> {
-		return BrowserStorage.getStorage(SCROBBLE_CACHE);
+/** Sort before splitting so service batch limits never discard selected plays. */
+export async function forEachRetryBatch(
+	requested: CacheScrobble[],
+	submit: (batch: CacheScrobble[]) => Promise<void>,
+) {
+	const ordered = [
+		...new Map(requested.map((entry) => [entry.id, entry])).values(),
+	].sort(
+		(a, b) =>
+			a.song.metadata.startTimestamp - b.song.metadata.startTimestamp,
+	);
+	for (let start = 0; start < ordered.length; start += 50) {
+		await submit(ordered.slice(start, start + 50));
 	}
 }
-
-export default new ScrobbleCacheImpl();

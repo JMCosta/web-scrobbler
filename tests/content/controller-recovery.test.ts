@@ -108,7 +108,7 @@ describe('Controller playback and scrobble recovery', () => {
 		};
 		controller = new Controller(
 			{
-				meta: { id: 'YouTube', label: 'YouTube' },
+				meta: { id: 'youtube', label: 'YouTube' },
 				getChannelId: () => null,
 				useUniqueIdAsTrackIdentity: true,
 			} as unknown as BaseConnector,
@@ -136,6 +136,79 @@ describe('Controller playback and scrobble recovery', () => {
 		await vi.advanceTimersByTimeAsync(1_000);
 		expect(scrobbleRequests()).toHaveLength(1);
 		expect(controller.getMode()).toBe(ControllerMode.Scrobbled);
+	});
+
+	it('ignores a long YouTube pre-roll even if the player already shows the song title and ID', async () => {
+		await update({ scrobblingDisallowedReason: 'IsAd', duration: 48 });
+		await vi.advanceTimersByTimeAsync(30_000);
+		expect(mocks.pushScrobble).not.toHaveBeenCalled();
+		expect(controller.getCurrentSong()).toBeNull();
+		expect(scrobbleRequests()).toHaveLength(0);
+		await update({
+			scrobblingDisallowedReason: null,
+			currentTime: 1,
+			duration: 120,
+		});
+		expect(controller.getMode()).toBe(ControllerMode.Playing);
+		await vi.advanceTimersByTimeAsync(59_000);
+		expect(scrobbleRequests()).toHaveLength(0);
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(scrobbleRequests()).toHaveLength(1);
+		expect(mocks.pushScrobble).not.toHaveBeenCalled();
+	});
+
+	it('pauses the original song across mid-roll ads without copying ad metadata or counting ad time', async () => {
+		await update();
+		const original = controller.getCurrentSong();
+		await vi.advanceTimersByTimeAsync(35_000);
+		await update({
+			scrobblingDisallowedReason: 'IsAd',
+			track: 'Advert',
+			duration: 45,
+			currentTime: 1,
+		});
+		await vi.advanceTimersByTimeAsync(45_000);
+		await update({ uniqueID: 'ad-two', track: 'Another ad' });
+		await vi.advanceTimersByTimeAsync(45_000);
+		expect(controller.getCurrentSong()).toBe(original);
+		expect(original?.parsed.track).toBe('Track');
+		expect(original?.parsed.duration).toBe(120);
+		expect(scrobbleRequests()).toHaveLength(0);
+		expect(mocks.pushScrobble).not.toHaveBeenCalled();
+		await update({
+			scrobblingDisallowedReason: null,
+			uniqueID: 'video',
+			track: 'Track',
+			duration: 120,
+			currentTime: 36,
+		});
+		await vi.advanceTimersByTimeAsync(24_000);
+		expect(scrobbleRequests()).toHaveLength(0);
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(scrobbleRequests()).toHaveLength(1);
+	});
+
+	it('preserves a real end-of-video signal across an ad before a replay', async () => {
+		await update();
+		await vi.advanceTimersByTimeAsync(120_000);
+		await update({
+			currentTime: 120,
+			isPlaying: false,
+			playbackStatus: 'ended',
+		});
+		await update({
+			currentTime: 1,
+			isPlaying: true,
+			playbackStatus: null,
+			scrobblingDisallowedReason: 'IsAd',
+		});
+		await vi.advanceTimersByTimeAsync(65_000);
+		expect(scrobbleRequests()).toHaveLength(1);
+		await update({ currentTime: 1, scrobblingDisallowedReason: null });
+		expect(controller.getCurrentSong()?.flags.isReplaying).toBe(true);
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(scrobbleRequests()).toHaveLength(2);
+		expect(mocks.pushScrobble).not.toHaveBeenCalled();
 	});
 
 	it('excludes a pause in the middle of the listening threshold', async () => {
@@ -758,5 +831,41 @@ describe('Controller playback and scrobble recovery', () => {
 		);
 		expect(controller.getCurrentSong()?.parsed.uniqueID).toBe('next-video');
 		expect(controller.getMode()).toBe(ControllerMode.Playing);
+	});
+
+	it.each([
+		[[ServiceCallResult.RESULT_OK], [ServiceCallResult.ERROR_OTHER]],
+		[[ServiceCallResult.ERROR_OTHER], [ServiceCallResult.RESULT_OK]],
+	])(
+		'treats a partial service response as an error without a full resend (%s first)',
+		async (first, second) => {
+			mocks.sendContentMessage.mockImplementation(async ({ type }) =>
+				type === 'scrobble'
+					? [first, second]
+					: [ServiceCallResult.RESULT_OK],
+			);
+			await update();
+			await vi.advanceTimersByTimeAsync(61000);
+			expect(controller.getMode()).toBe(ControllerMode.Err);
+			await update({ currentTime: 61, track: 'Correction' });
+			await vi.advanceTimersByTimeAsync(30000);
+			expect(scrobbleRequests()).toHaveLength(1);
+			expect(mocks.pushScrobble).not.toHaveBeenCalled();
+		},
+	);
+	it('does not make a confirmed service success retryable on a local write error', async () => {
+		mocks.sendContentMessage.mockImplementation(async ({ type }) =>
+			type === 'scrobble'
+				? {
+						cacheWriteFailed: true,
+						results: [[ServiceCallResult.RESULT_OK]],
+					}
+				: [ServiceCallResult.RESULT_OK],
+		);
+		await update();
+		await vi.advanceTimersByTimeAsync(61000);
+		expect(controller.getMode()).toBe(ControllerMode.Err);
+		expect(mocks.pushScrobble).not.toHaveBeenCalled();
+		expect(scrobbleRequests()).toHaveLength(1);
 	});
 });

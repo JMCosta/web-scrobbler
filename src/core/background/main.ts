@@ -1,3 +1,7 @@
+import {
+	appendScrobbles,
+	deleteScrobbles,
+} from '../storage/scrobble-cache.model';
 import * as ControllerMode from '@/core/object/controller/controller-mode';
 import * as BrowserStorage from '@/core/storage/browser-storage';
 import type { ManagerTab } from '@/core/storage/wrapper';
@@ -9,10 +13,8 @@ import {
 import browser from 'webextension-polyfill';
 import {
 	DEFAULT_STATE,
-	getState,
+	mutateState,
 	filterInactiveTabs,
-	setState,
-	unlockState,
 	enableConnector,
 	disableConnector,
 	disableUntilClosed,
@@ -47,7 +49,7 @@ import {
 	sendResumedPlaying,
 	toggleLove,
 } from './scrobble';
-import scrobbleService from '../object/scrobble-service';
+import scrobbleService, { CacheWriteError } from '../object/scrobble-service';
 import { fetchListenBrainzProfile } from '@/util/util';
 
 const disabledTabs = BrowserStorage.getStorage(BrowserStorage.DISABLED_TABS);
@@ -137,13 +139,10 @@ function setLoveStatus(
  * @param tabId - tab ID of closed tab
  */
 async function onTabRemoved(tabId: number) {
-	const curState = await getState();
-
-	const filteredTabs = await filterInactiveTabs(curState.activeTabs);
-	await setState({
-		activeTabs: filteredTabs,
-		browserPreferredTheme: curState.browserPreferredTheme,
-	});
+	const { activeTabs: filteredTabs } = await mutateState(async (current) => ({
+		...current,
+		activeTabs: await filterInactiveTabs(current.activeTabs),
+	}));
 	const newActiveTab = await getCurrentTabId();
 	updateTabsFromTabList(filteredTabs, newActiveTab);
 
@@ -191,27 +190,23 @@ async function onTabUpdated(
  * @param activated - whether the tab was just activated or not.
  */
 async function updateTabList(tabId: number, activated: boolean) {
-	const curState = await getState();
-	let newTabs = activated
-		? curState.activeTabs.filter((active) => active.tabId !== tabId)
-		: curState.activeTabs;
+	const { activeTabs: filteredTabs } = await mutateState(async (curState) => {
+		let newTabs = activated
+			? curState.activeTabs.filter((active) => active.tabId !== tabId)
+			: curState.activeTabs;
 
-	const curTab = await getActiveTabDetails(newTabs, tabId);
+		const curTab = await getActiveTabDetails(newTabs, tabId);
 
-	if (isPrioritizedMode[curTab.mode] && curTab.tabId === tabId) {
-		if (activated) {
-			newTabs = [curTab, ...newTabs];
-		} else {
-			newTabs = newTabs.map((active) =>
-				active.tabId === tabId ? curTab : active,
-			);
+		if (isPrioritizedMode[curTab.mode] && curTab.tabId === tabId) {
+			if (activated) {
+				newTabs = [curTab, ...newTabs];
+			} else {
+				newTabs = newTabs.map((active) =>
+					active.tabId === tabId ? curTab : active,
+				);
+			}
 		}
-	}
-	const filteredTabs = await filterInactiveTabs(newTabs);
-
-	await setState({
-		activeTabs: filteredTabs,
-		browserPreferredTheme: curState.browserPreferredTheme,
+		return { ...curState, activeTabs: await filterInactiveTabs(newTabs) };
 	});
 	updateTabsFromTabList(filteredTabs, tabId);
 }
@@ -230,51 +225,25 @@ async function updateTab(
 		throw new Error('No tabid given');
 	}
 
-	// perform the update, making sure there is no race condition, and making sure locking isn't permanently locked by an error
-	let performedSet = false;
-	try {
-		const curState = await getState();
-		const activeTabs = await filterInactiveTabs(curState.activeTabs);
-		for (let i = 0; i < activeTabs.length; i++) {
-			if (activeTabs[i].tabId !== tabId) {
-				continue;
-			}
-
-			activeTabs[i] = fn(activeTabs[i]);
-			performedSet = true;
-			await setState({
-				activeTabs,
-				browserPreferredTheme: curState.browserPreferredTheme,
-			});
-
-			// this can be different from the tab of the script calling the mode change
-			const activeTabId = await getCurrentTabId();
-			updateTabsFromTabList(activeTabs, activeTabId);
-			return;
+	const { activeTabs } = await mutateState(async (current) => {
+		const tabs = await filterInactiveTabs(current.activeTabs);
+		const index = tabs.findIndex((tab) => tab.tabId === tabId);
+		if (index === -1) {
+			tabs.unshift(
+				fn({
+					tabId,
+					mode: ControllerMode.Unsupported,
+					permanentMode: ControllerMode.Unsupported,
+					song: null,
+				}),
+			);
+		} else {
+			tabs[index] = fn(tabs[index]);
 		}
-		performedSet = true;
-		const newTabs = [
-			fn({
-				tabId,
-				mode: ControllerMode.Unsupported,
-				permanentMode: ControllerMode.Unsupported,
-				song: null,
-			}),
-			...activeTabs,
-		];
-		await setState({
-			activeTabs: newTabs,
-			browserPreferredTheme: curState.browserPreferredTheme,
-		});
-
-		// this can be different from the tab of the script calling the mode change
-		const activeTabId = await getCurrentTabId();
-		updateTabsFromTabList(activeTabs, activeTabId);
-	} catch {
-		if (!performedSet) {
-			unlockState();
-		}
-	}
+		return { ...current, activeTabs: tabs };
+	});
+	const activeTabId = await getCurrentTabId();
+	updateTabsFromTabList(activeTabs, activeTabId);
 }
 
 /**
@@ -417,10 +386,26 @@ setupBackgroundListeners(
 					(song) => new ClonedSong(song, sender.tab?.id ?? -1),
 				),
 				payload.currentlyPlaying,
-			);
+			).catch((error: unknown) => {
+				if (error instanceof CacheWriteError) {
+					return {
+						cacheWriteFailed: true as const,
+						results: error.results,
+					};
+				}
+				throw error;
+			});
 		},
 	}),
 
+	backgroundListener({
+		type: 'appendCacheEntry',
+		fn: async (entry) => (await appendScrobbles([entry]))[0],
+	}),
+	backgroundListener({
+		type: 'deleteCacheEntries',
+		fn: deleteScrobbles,
+	}),
 	backgroundListener({
 		type: 'retryCachedScrobbles',
 		fn: retryCachedScrobbles,
@@ -494,11 +479,10 @@ setupBackgroundListeners(
 		type: 'updateTheme',
 
 		fn: async (payload) => {
-			const curState = await getState();
-			await setState({
-				activeTabs: curState.activeTabs,
+			await mutateState((current) => ({
+				...current,
 				browserPreferredTheme: payload,
-			});
+			}));
 		},
 	}),
 
@@ -573,7 +557,11 @@ async function bindScrobblers() {
  */
 function onStartup() {
 	const state = BrowserStorage.getStorage(BrowserStorage.STATE_MANAGEMENT);
-	state.set(DEFAULT_STATE);
+	void state
+		.mutate(() => DEFAULT_STATE)
+		.catch((error: unknown) => {
+			console.warn('Unable to initialize tab state', error);
+		});
 	disabledTabs.set({});
 
 	setRegexDefaults();

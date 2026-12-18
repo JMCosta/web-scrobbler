@@ -4,11 +4,11 @@ import scrobbleService from '../object/scrobble-service';
 import { ServiceCallResult } from '../object/service-call-result';
 import type { BaseSong } from '../object/song';
 import type { ScrobblerSongInfo } from '../scrobbler/base-scrobbler';
-import scrobbleCache from '../storage/scrobble-cache';
+import scrobbleCache, { forEachRetryBatch } from '../storage/scrobble-cache';
 import type { CacheScrobble } from '../storage/wrapper';
 import { ScrobbleStatus } from '../storage/wrapper';
 
-const retryingCacheIds = new Set<number>();
+const retryingCacheIds = new Set<CacheScrobble['id']>();
 
 export async function sendNowPlaying(
 	song: BaseSong,
@@ -41,48 +41,53 @@ export async function scrobble(
 export async function retryCachedScrobbles(
 	requested: CacheScrobble[],
 ): Promise<void> {
-	const cache = await scrobbleCache.getScrobbleCacheStorage();
-	const originals: CacheScrobble[] = [];
-	const songs: ClonedSong[] = [];
-	for (const entry of requested
-		.slice(0, 50)
-		.sort(
-			(a, b) =>
-				a.song.metadata.startTimestamp - b.song.metadata.startTimestamp,
-		)) {
-		const original = cache?.find((cached) => cached.id === entry.id);
-		if (
-			!original ||
-			original.status === ScrobbleStatus.SUCCESSFUL ||
-			retryingCacheIds.has(entry.id) ||
-			original.song.metadata.startTimestamp !==
-				entry.song.metadata.startTimestamp ||
-			original.song.connector.id !== entry.song.connector.id ||
-			original.song.parsed.track !== entry.song.parsed.track ||
-			original.song.parsed.artist !== entry.song.parsed.artist
-		) {
-			continue;
-		}
-		retryingCacheIds.add(entry.id);
-		originals.push(original);
-		songs.push(
-			new ClonedSong(
-				{
-					...original.song,
-					parsed: { ...original.song.parsed },
-					processed: entry.song.processed,
-				},
-				-1,
-			),
-		);
+	await forEachRetryBatch(requested, retryBatch);
+}
+
+async function retryBatch(batch: CacheScrobble[]) {
+	const reserved = batch.filter(({ id }) => !retryingCacheIds.has(id));
+	if (!reserved.length) {
+		return;
+	}
+	for (const { id } of reserved) {
+		retryingCacheIds.add(id);
 	}
 	try {
+		const cache = await scrobbleCache.getScrobbleCacheStorage();
+		const byId = new Map(cache?.map((entry) => [entry.id, entry]));
+		const originals: CacheScrobble[] = [];
+		const songs: ClonedSong[] = [];
+		for (const entry of reserved) {
+			const original = byId.get(entry.id);
+			if (
+				!original ||
+				original.status === ScrobbleStatus.SUCCESSFUL ||
+				original.song.metadata.startTimestamp !==
+					entry.song.metadata.startTimestamp ||
+				original.song.connector.id !== entry.song.connector.id ||
+				original.song.parsed.track !== entry.song.parsed.track ||
+				original.song.parsed.artist !== entry.song.parsed.artist
+			) {
+				continue;
+			}
+			originals.push(original);
+			songs.push(
+				new ClonedSong(
+					{
+						...original.song,
+						parsed: { ...original.song.parsed },
+						processed: entry.song.processed,
+					},
+					-1,
+				),
+			);
+		}
 		if (songs.length) {
 			await scrobbleService.bindAllScrobblers();
 			await scrobbleService.scrobble(songs, false, originals);
 		}
 	} finally {
-		for (const { id } of originals) {
+		for (const { id } of reserved) {
 			retryingCacheIds.delete(id);
 		}
 	}

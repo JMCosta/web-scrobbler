@@ -14,12 +14,11 @@ export default class NativeScrobblerNotification {
 		if (!id) {
 			return;
 		}
-		let data = await this.storage.getLocking();
-		if (!data) {
-			data = {};
-		}
-		data[id] = true;
-		await this.storage.setLocking(data);
+		await this.storage.mutate((stored) => {
+			const data = stored ?? {};
+			data[id] = true;
+			return data;
+		});
 	}
 
 	/**

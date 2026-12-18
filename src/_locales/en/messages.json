@@ -303,6 +303,10 @@
         "message": "Edit and scrobble all unscrobbled instances of this song",
         "description": "Label for checkbox to apply cache edit to all unscrobbled instances of the same track in cache."
     },
+    "optionsScrobbleCacheFailure": {
+        "message": "Could not update scrobble history. Check your listening history before retrying.",
+        "description": "Shown when reading, saving or retrying cached plays fails"
+    },
     "optionsScrobbleCacheLoading": {
         "message": "Loading scrobble cache...",
         "description": "'Scrobble Cache' section"

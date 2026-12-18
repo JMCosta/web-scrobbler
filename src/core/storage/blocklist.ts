@@ -15,14 +15,13 @@ export default class Blocklist {
 	 * Sets default values to blocklist if necessary
 	 */
 	private async setupDefaultBlocklist() {
-		let data = await this.storage.getLocking();
-		if (!data) {
-			data = {};
-		}
-		if (!(this.connectorId in data) || !data[this.connectorId]) {
-			data[this.connectorId] = {};
-		}
-		await this.storage.setLocking(data);
+		await this.storage.mutate((stored) => {
+			const data = stored ?? {};
+			if (!(this.connectorId in data) || !data[this.connectorId]) {
+				data[this.connectorId] = {};
+			}
+			return data;
+		});
 	}
 
 	/**
@@ -45,16 +44,20 @@ export default class Blocklist {
 			return;
 		}
 		await this.isReady;
-		const data = await this.storage.getLocking();
-		if (!data || !(this.connectorId in data) || !data[this.connectorId]) {
-			this.storage.unlock();
-			return;
-		}
-		data[this.connectorId] = {
-			...data[this.connectorId],
-			[channelInfo.id]: channelInfo.label || channelInfo.id,
-		};
-		await this.storage.setLocking(data);
+		await this.storage.mutate((data) => {
+			if (
+				!data ||
+				!(this.connectorId in data) ||
+				!data[this.connectorId]
+			) {
+				return;
+			}
+			data[this.connectorId] = {
+				...data[this.connectorId],
+				[channelInfo.id]: channelInfo.label || channelInfo.id,
+			};
+			return data;
+		});
 	}
 
 	/**
@@ -67,13 +70,17 @@ export default class Blocklist {
 			return;
 		}
 		await this.isReady;
-		const data = await this.storage.getLocking();
-		if (!data || !(this.connectorId in data) || !data[this.connectorId]) {
-			this.storage.unlock();
-			return;
-		}
-		delete data[this.connectorId][id];
-		this.storage.setLocking(data);
+		await this.storage.mutate((data) => {
+			if (
+				!data ||
+				!(this.connectorId in data) ||
+				!data[this.connectorId]
+			) {
+				return;
+			}
+			delete data[this.connectorId][id];
+			return data;
+		});
 	}
 
 	/**

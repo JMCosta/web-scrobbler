@@ -1,5 +1,21 @@
 # YouTube playback, recovery, and local updates
 
+## Ads and cache recovery in 3.25.0.2
+
+-   YouTube ads do not start a play. An ad break pauses the listening timer
+    and preserves the song's metadata. A pre-roll cannot give the next song
+    a head start, even if YouTube already displays its title and video ID.
+-   The cache hides older disallowed YouTube entries marked as ads and excludes
+    them from retries. This does not erase existing history.
+-   For new submissions, a manual retry targets only services that did not
+    accept the play. Older entries lack per-service results, so check your
+    listening history before retrying them. A service uses the account
+    currently connected to it.
+-   Selecting more than 50 plays sends them in chronological batches. Failed
+    plays remain selected. When trimming the local history, the extension
+    removes successful plays first. Pending service failures can take the
+    history above its usual 1,000 entries, subject to browser storage limits.
+
 ## Manual edits and Last.fm recovery
 
 -   When you save an edit after the listening threshold, submission waits for
@@ -113,11 +129,11 @@ can use different IDs.
 ### Updating an existing packed Opera installation
 
 1. In `opera://extensions`, check the ID of the installed packed copy.
-   Both `3.24.0.8` and `3.25.0.1` use `nijkgakbgagljabehedhnhgdfebkhoed`.
+   Versions `3.24.0.8`, `3.25.0.1` and `3.25.0.2` use `nijkgakbgagljabehedhnhgdfebkhoed`.
    If the ID differs, stop and check which build you have. Opera stores
    settings and the scrobble cache separately for each ID.
 2. Keep the existing copy installed and open the signed
-   `Web-Scrobbler-Fork-3.25.0.1-Opera.crx` as an update.
+   `Web-Scrobbler-Fork-3.25.0.2-Opera.crx` as an update.
 3. Confirm the ID and new version in Opera. Check that the existing settings
    and scrobble cache are visible, and refresh open YouTube tabs.
 

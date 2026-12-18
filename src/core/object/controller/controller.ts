@@ -24,7 +24,7 @@ import EventEmitter from '@/util/emitter';
 import * as BrowserStorage from '@/core/storage/browser-storage';
 import { debugLog } from '@/core/content/util';
 import scrobbleCache from '@/core/storage/scrobble-cache';
-import { ScrobbleStatus } from '@/core/storage/wrapper';
+import { type CacheScrobble, ScrobbleStatus } from '@/core/storage/wrapper';
 import browser from 'webextension-polyfill';
 import type BaseConnector from '@/core/content/connector';
 import Blocklist from '@/core/storage/blocklist';
@@ -91,7 +91,7 @@ export default class Controller {
 	private processingRun = 0;
 	private playbackEnd: 'ended' | 'near-end' | null = null;
 	private shouldScrobblePodcasts = true;
-	private scrobbleCacheIds = new WeakMap<Song, number>();
+	private scrobbleCacheIds = new WeakMap<Song, CacheScrobble['id']>();
 	private blocklist: Blocklist;
 	private isPaused = false;
 
@@ -724,6 +724,23 @@ export default class Controller {
 	 */
 	onStateChanged(newState: State): void {
 		if (!this.isEnabled) {
+			return;
+		}
+
+		// YouTube can show the upcoming song's title and ID throughout an ad.
+		// Never start a play for a pre-roll or overwrite the song during a mid-roll.
+		if (
+			this.connector.meta.id === 'youtube' &&
+			newState.scrobblingDisallowedReason === 'IsAd'
+		) {
+			// A genuine ended event still identifies a replay after the break.
+			if (this.playbackEnd === 'near-end') {
+				this.playbackEnd = null;
+			}
+			if (this.currentSong?.parsed.isPlaying) {
+				this.currentSong.parsed.isPlaying = false;
+				void this.setPaused();
+			}
 			return;
 		}
 
@@ -1507,7 +1524,7 @@ export default class Controller {
 			if (currentlyPlaying) {
 				this.shouldHaveScrobbled = false;
 			}
-			const [results] = await sendContentMessage({
+			const reply = await sendContentMessage({
 				type: 'scrobble',
 				payload: {
 					songs: [song.getCloneableData()],
@@ -1515,10 +1532,16 @@ export default class Controller {
 				},
 			});
 
+			const persisted = Array.isArray(reply);
+			const results = (persisted ? reply : reply.results).flat();
+			if (!persisted) {
+				this.debugLog('Unable to save scrobble history', 'error');
+			}
+
 			// The background has cached the submitted play's result. A failed
 			// message leaves the original entry available for manual recovery.
 			const cacheId = this.scrobbleCacheIds.get(song);
-			if (cacheId !== undefined) {
+			if (persisted && cacheId !== undefined) {
 				this.scrobbleCacheIds.delete(song);
 				void scrobbleCache.deleteScrobbles([cacheId]).catch((error) => {
 					this.debugLog(
@@ -1532,8 +1555,13 @@ export default class Controller {
 				return;
 			}
 			if (isAnyResult(results, ServiceCallResult.RESULT_OK)) {
-				this.debugLog('Scrobbled successfully');
+				// A partial failure must only be retried from the destination-aware cache.
 				song.flags.isScrobbled = true;
+			}
+			if (!persisted) {
+				this.setMode(ControllerMode.Err);
+			} else if (areAllResults(results, ServiceCallResult.RESULT_OK)) {
+				this.debugLog('Scrobbled successfully');
 				this.setMode(ControllerMode.Scrobbled);
 				this.onSongUpdated();
 			} else if (

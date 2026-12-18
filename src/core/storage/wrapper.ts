@@ -1,3 +1,4 @@
+import { debugLog } from '../util/debug';
 import { hideObjectValue } from '@/util/util';
 import type browser from 'webextension-polyfill';
 import type {
@@ -25,11 +26,10 @@ import type {
 } from '@/core/storage/options';
 import type { ControllerModeStr } from '@/core/object/controller/controller';
 import type { CloneableSong } from '@/core/object/song';
-import EventEmitter from '@/util/emitter';
+import type { ScrobblerLabel } from '../object/scrobble-service';
 import type connectors from '@/core/connectors';
 import type { RegexEdit } from '@/util/regex';
 import { ServiceCallResult } from '../object/service-call-result';
-import { debugLog } from '../util/debug';
 
 export interface CustomPatterns {
 	[connectorId: string]: string[];
@@ -145,10 +145,13 @@ export function getScrobbleStatus(
 export interface CacheScrobbleData {
 	song: CloneableSong;
 	status: ScrobbleStatus;
+	/** Targets still needing delivery after a partial submission. */
+	pendingServices?: ScrobblerLabel[];
 }
 
 export interface CacheScrobble extends CacheScrobbleData {
-	id: number;
+	/** Older installations have numeric IDs. New plays always get a UUID. */
+	id: number | string;
 }
 export type Blocklists = Record<string, Blocklist>;
 
@@ -182,32 +185,21 @@ export interface DataModels extends ScrobblerModels {
 	};
 }
 
-type StorageEvents = {
-	updateLock: (toRun: number) => void;
-};
-
-const LOCKING_TIMEOUT = 3000;
+// Shared by wrappers in the same execution context. The background worker
+// owns all cache mutations, including writes requested by tabs and Options.
+const queues = new WeakMap<
+	browser.Storage.StorageArea,
+	Map<StorageNamespace, Promise<void>>
+>();
 
 /**
- * StorageArea wrapper that supports for namespaces.
+ * StorageArea wrapper for a single namespace.
  *
  * @typeParam K - Namespace key.
  */
 export default class StorageWrapper<K extends keyof DataModels> {
-	// V extends DataModels[K], T extends Record<K, V>
 	private storage: browser.Storage.StorageArea;
 	private namespace: StorageNamespace;
-	private requests: number[] = [];
-	private autoIncrement = 0;
-	private emitter = new EventEmitter<StorageEvents>();
-
-	/**
-	 * interval to ensure the locking doesnt get stuck permanently
-	 */
-	private interval = setInterval(() => {
-		this.unlock();
-	}, LOCKING_TIMEOUT);
-
 	/**
 	 * @param storage - StorageArea object
 	 * @param namespace - Storage namespace
@@ -220,101 +212,53 @@ export default class StorageWrapper<K extends keyof DataModels> {
 		this.namespace = namespace;
 	}
 
-	unlock(): void {
-		this.requests = this.requests.slice(1);
-		this.emitter.emit('updateLock', this.requests[0]);
-
-		clearInterval(this.interval);
-		this.interval = setInterval(() => {
-			this.unlock();
-		}, LOCKING_TIMEOUT);
-	}
-
-	/**
-	 * Read data from storage, don't respect locking
-	 * @returns Storage data
-	 */
 	async get(): Promise<DataModels[K] | null> {
-		// #v-ifdef VITE_DEV
-		console.log('StorageWrapper#get: ', this.namespace);
-		// #v-endif
-		try {
-			const data = await this.storage.get(this.namespace);
-			if (this.namespace in data) {
-				return data[this.namespace] as DataModels[K];
-			}
-		} catch (e) {
-			debugLog(`StorageWrapper#get(${this.namespace}); ${e}`);
-		}
-
-		return null;
+		const data = await this.storage.get(this.namespace);
+		return (data[this.namespace] as DataModels[K] | undefined) ?? null;
 	}
 
-	/**
-	 * Read data from storage, respect locking
-	 * @returns Storage data
-	 */
-	async getLocking(): Promise<DataModels[K] | null> {
-		const ready = new Promise((resolve) => {
-			const id = this.autoIncrement++;
-			this.requests.push(id);
-			if (this.requests[0] === id) {
-				resolve(true);
-				return;
-			}
-
-			const unlock = (toRun: number) => {
-				if (toRun === id) {
-					resolve(true);
-					this.emitter.off('updateLock', unlock);
-				}
-			};
-			this.emitter.on('updateLock', unlock);
-		});
-		await ready;
-
-		return this.get();
-	}
-
-	/**
-	 * Save data to storage, don't lock storage
-	 * @param data - Data to save
-	 */
 	async set(data: DataModels[K]): Promise<void> {
-		const dataToSave = {
-			[this.namespace]: data,
-		};
-
-		try {
-			await this.storage.set(dataToSave);
-		} catch (e) {
-			debugLog(`StorageWrapper#set(${this.namespace}); ${e}`);
-		}
+		await this.storage.set({ [this.namespace]: data });
 	}
 
 	/**
-	 * Save data to storage, and lock storage
-	 * @param data - Data to save
+	 * Serialize read-modify-write operations, including slow storage calls.
+	 * An undefined result skips the write. Errors reach the caller without
+	 * blocking the next operation or turning a failed read into an empty store.
 	 */
-	async setLocking(data: DataModels[K]): Promise<void> {
+	async mutate(
+		change: (
+			data: DataModels[K] | null,
+		) => DataModels[K] | undefined | Promise<DataModels[K] | undefined>,
+	): Promise<void> {
+		const queue =
+			queues.get(this.storage) ??
+			new Map<StorageNamespace, Promise<void>>();
+		queues.set(this.storage, queue);
+		const previous = queue.get(this.namespace);
+		let release!: () => void;
+		const current = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		queue.set(this.namespace, current);
 		try {
-			await this.set(data);
-		} catch (err) {
-			debugLog(err, 'warn');
+			await previous;
+			const next = await change(await this.get());
+			if (next !== undefined) {
+				await this.set(next);
+			}
+		} finally {
+			if (queue.get(this.namespace) === current) {
+				queue.delete(this.namespace);
+			}
+			release();
 		}
-		this.unlock();
 	}
 
-	/**
-	 * Extend saved data by given one.
-	 * @param data - Data to add
-	 */
 	async update(data: Partial<DataModels[K]>): Promise<void> {
-		const storageData = await this.getLocking();
-		const dataToSave = Object.assign(storageData ?? {}, data);
-
-		// TODO: use default here instead of empty object to avoid this workaround
-		await this.setLocking(dataToSave as DataModels[K]);
+		await this.mutate(
+			(stored) => Object.assign(stored ?? {}, data) as DataModels[K],
+		);
 	}
 
 	/**
@@ -347,10 +291,6 @@ export default class StorageWrapper<K extends keyof DataModels> {
 	 * Clear storage.
 	 */
 	async clear(): Promise<void> {
-		try {
-			await this.storage.remove(this.namespace);
-		} catch (e) {
-			debugLog(`StorageWrapper#remove(${this.namespace}); ${e}`);
-		}
+		await this.storage.remove(this.namespace);
 	}
 }

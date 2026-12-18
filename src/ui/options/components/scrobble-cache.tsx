@@ -1,4 +1,6 @@
-import scrobbleCache from '@/core/storage/scrobble-cache';
+import scrobbleCache, {
+	forEachRetryBatch,
+} from '@/core/storage/scrobble-cache';
 import type { CacheScrobble } from '@/core/storage/wrapper';
 import { ScrobbleStatus } from '@/core/storage/wrapper';
 import { t } from '@/util/i18n';
@@ -23,15 +25,28 @@ import savedEdits from '@/core/storage/saved-edits';
 import { debugLog } from '@/core/content/util';
 import SavedEditsModel from '@/core/storage/saved-edits.model';
 
-const [scrobbles, setScrobbles] = createResource(
-	scrobbleCache.getScrobbleCacheStorage.bind(scrobbleCache),
-);
+const [cacheError, setCacheError] = createSignal(false);
+function reportCacheError(error: unknown) {
+	debugLog(error, 'error');
+	setCacheError(true);
+}
+const [scrobbles, setScrobbles] = createResource(async () => {
+	try {
+		return await scrobbleCache.getScrobbleCacheStorage();
+	} catch (error) {
+		reportCacheError(error);
+		return null;
+	}
+});
 
 const [songToEdit, setSongToEdit] = createSignal<ClonedSong>();
-const [scrobbleId, setScrobbleId] = createSignal<number>();
+const [scrobbleId, setScrobbleId] = createSignal<CacheScrobble['id']>();
 const [isSelectingScrobbles, setSelectingScrobbles] = createSignal(false);
 const [selectedScrobbles, setSelectedScrobbles] = createSignal<CacheScrobble[]>(
 	[],
+);
+const selectedIds = createMemo(
+	() => new Set(selectedScrobbles().map(({ id }) => id)),
 );
 const [isScrobblingMultiple, setScrobblingMultiple] = createSignal(false);
 
@@ -42,23 +57,18 @@ export default function ScrobbleCache(props: {
 	return (
 		<>
 			<h1>{t('optionsScrobbleCache')}</h1>
+			<Show when={cacheError()}>
+				<p role="alert">{t('optionsScrobbleCacheFailure')}</p>
+			</Show>
 			<div class={styles.scrobbleButtonsWrapper}>
 				<button
 					class={styles.button}
+					disabled={isScrobblingMultiple()}
 					onClick={() => {
-						const buttons = document.querySelectorAll(
-							`.${styles.scrobbleCheckbox}`,
-						);
 						if (selectedScrobbles().length) {
-							buttons.forEach((checkbox) => {
-								(checkbox as HTMLInputElement).checked = false;
-							});
 							setSelectedScrobbles([]);
 						} else {
 							setSelectingScrobbles(true);
-							buttons.forEach((checkbox) => {
-								(checkbox as HTMLInputElement).checked = true;
-							});
 							setSelectedScrobbles(
 								(scrobbles() ?? []).filter(
 									(scrobble) =>
@@ -75,18 +85,11 @@ export default function ScrobbleCache(props: {
 				</button>
 				<button
 					class={styles.button}
+					disabled={isScrobblingMultiple()}
 					onClick={() =>
 						setSelectingScrobbles((prev) => {
 							const isSelecting = !prev;
 							if (!isSelecting) {
-								document
-									.querySelectorAll(
-										`.${styles.scrobbleCheckbox}`,
-									)
-									.forEach((checkbox) => {
-										(checkbox as HTMLInputElement).checked =
-											false;
-									});
 								setSelectedScrobbles([]);
 							}
 							return isSelecting;
@@ -103,15 +106,7 @@ export default function ScrobbleCache(props: {
 							selectedScrobbles().length === 0
 						}
 						onClick={() => {
-							setScrobblingMultiple(true);
-							void scrobbleMultipleFromCache(
-								selectedScrobbles(),
-							).then(() => {
-								setScrobbles.refetch();
-								setSelectedScrobbles([]);
-								setSelectingScrobbles(false);
-								setScrobblingMultiple(false);
-							});
+							void retrySelected();
 						}}
 					>
 						{t('optionsScrobbleCacheScrobbleSelected')}
@@ -453,6 +448,8 @@ function ScrobbleDetails(props: {
 				<input
 					type="checkbox"
 					class={styles.scrobbleCheckbox}
+					disabled={isScrobblingMultiple()}
+					checked={selectedIds().has(props.scrobble.id)}
 					hidden={
 						props.type === ScrobbleStatus.SUCCESSFUL ||
 						!isSelectingScrobbles()
@@ -504,7 +501,7 @@ function ScrobbleDetails(props: {
 
 function ScrobbleActions(props: {
 	song: ClonedSong;
-	id: number;
+	id: CacheScrobble['id'];
 	status: ScrobbleStatus;
 	setActiveModal: Setter<ModalType>;
 	modal: HTMLDialogElement | undefined;
@@ -514,6 +511,7 @@ function ScrobbleActions(props: {
 			<Show when={props.status !== ScrobbleStatus.SUCCESSFUL}>
 				<button
 					class={styles.scrobbleActionButton}
+					disabled={isScrobblingMultiple()}
 					onClick={(e) => {
 						e.stopImmediatePropagation();
 						setSongToEdit(props.song);
@@ -527,10 +525,18 @@ function ScrobbleActions(props: {
 			</Show>
 			<button
 				class={styles.scrobbleActionButton}
+				disabled={isScrobblingMultiple()}
 				onClick={() => {
-					void scrobbleCache.deleteScrobbles([props.id]).then(() => {
-						setScrobbles.refetch();
-					});
+					setCacheError(false);
+					void scrobbleCache
+						.deleteScrobbles([props.id])
+						.then(() => {
+							setSelectedScrobbles((prev) =>
+								prev.filter(({ id }) => id !== props.id),
+							);
+							setScrobbles.refetch();
+						})
+						.catch(reportCacheError);
 				}}
 			>
 				{t('buttonRemove')}
@@ -567,6 +573,7 @@ function saveEdits(
 	setLoading: Setter<boolean>,
 ) {
 	setLoading(true);
+	setCacheError(false);
 	const shouldEditAll = (
 		document.getElementById('should-edit-multiple') as HTMLInputElement
 	).checked;
@@ -577,11 +584,13 @@ function saveEdits(
 		album,
 		albumArtist,
 		shouldEditAll,
-	).then(() => {
-		setLoading(false);
-		setScrobbles.refetch();
-		e.target.closest('dialog')?.close();
-	});
+	)
+		.catch(reportCacheError)
+		.finally(() => {
+			setLoading(false);
+			setScrobbles.refetch();
+			e.target.closest('dialog')?.close();
+		});
 }
 
 async function editCacheScrobbles(
@@ -597,7 +606,7 @@ async function editCacheScrobbles(
 	}
 	const id = scrobbleId() ?? -1;
 	if (shouldEditAll) {
-		savedEdits.saveSongInfo(song, {
+		await savedEdits.saveSongInfo(song, {
 			artist,
 			track,
 			album: album || null,
@@ -632,13 +641,32 @@ async function editCacheScrobbles(
 	await scrobbleMultipleFromCache(editedScrobbles ?? []);
 }
 
-async function scrobbleMultipleFromCache(scrobbles: CacheScrobble[]) {
+async function retrySelected() {
+	setScrobblingMultiple(true);
+	setCacheError(false);
+	const requested = selectedScrobbles();
 	try {
-		await sendContentMessage({
-			type: 'retryCachedScrobbles',
-			payload: scrobbles.slice(0, 50),
-		});
-	} catch (err) {
-		debugLog(err, 'error');
+		await scrobbleMultipleFromCache(requested);
+	} catch (error) {
+		reportCacheError(error);
+	} finally {
+		const latest = await setScrobbles.refetch();
+		if (latest) {
+			const ids = new Set(requested.map(({ id }) => id));
+			const remaining = latest.filter(
+				(entry) =>
+					ids.has(entry.id) &&
+					entry.status !== ScrobbleStatus.SUCCESSFUL,
+			);
+			setSelectedScrobbles(remaining);
+			setSelectingScrobbles(remaining.length > 0);
+		}
+		setScrobblingMultiple(false);
 	}
+}
+
+async function scrobbleMultipleFromCache(scrobbles: CacheScrobble[]) {
+	await forEachRetryBatch(scrobbles, (payload) =>
+		sendContentMessage({ type: 'retryCachedScrobbles', payload }),
+	);
 }
