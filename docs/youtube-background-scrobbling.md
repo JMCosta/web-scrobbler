@@ -62,7 +62,7 @@ The blocked-tag check reuses one storage wrapper across tracks. The YouTube
 Music and category lookup caches each hold up to 128 video results per tab. A
 revisit after eviction starts a fresh lookup.
 
-In an isolated Chromium comparison with mocked network and storage, the
+In the 3.24.0.2 Chromium comparison with mocked network and storage, the
 upstream build and this fork both made two requests per new video with both
 filters enabled and performed 16 playback state refreshes in eight seconds.
 For 200 blocked-tag checks, the fork reduced recurring timers and storage
@@ -201,6 +201,35 @@ appeared alongside successful resource loading.
 
 ## Verification
 
+### Opera 3.25.0.2 release checks
+
+At commit [fb8e4d95](https://github.com/JMCosta/web-scrobbler/commit/fb8e4d953cbab14e856de063dec0e6f5853916d1),
+all 2,405 tests across 20 files passed. TypeScript, lint and the Opera, Chrome
+and Firefox distribution builds passed. At release time, `npm audit --omit=dev`
+reported no findings.
+
+The CRX3 signatures for `3.25.0.1` and `3.25.0.2` verified against the same
+public key. Only the version changed in the manifest. All 568 files in the
+signed package matched the Opera build directory and distribution ZIP byte
+for byte.
+
+SHA-256 of `Web-Scrobbler-Fork-3.25.0.2-Opera.crx`
+
+```text
+16621cab7a544badfc8f6c7c10fbac1cf0d1f788f447a46b2d3b7343d739a88e
+```
+
+An isolated Chromium test used the Opera bundle with a simulated YouTube
+player. An ad ran past the listening threshold without adding a cache entry.
+Select All and direct retry both excluded a previously cached ad. The original
+storage records stayed intact.
+
+Before the final ad fix, a live Chromium check confirmed one saved Last.fm
+play from an inactive YouTube tab. YouTube interrupted playback several times,
+so the test used a temporary 20% threshold for the successful submission.
+The test profile was restored to 50%. An uninterrupted live submission at
+50% and an in-place Opera upgrade remain unverified.
+
 ### Opera 3.25.0.1 release checks
 
 At commit `90a90cfb`, all 2,351 tests across 17 files passed. TypeScript,
@@ -227,13 +256,18 @@ npm run checkts
 npm run lint
 npm run dist opera
 npm run dist chrome
+npm run dist firefox
 ```
 
 Regression tests cover starting YouTube playback in a background tab,
 switching tabs just after playback starts, buffering and seeking, recovery
 from failed lookups, rapid switches, and replays. They also verify listening
 time across metadata corrections, caching when a submission reply is lost,
-and reuse of the blocked-tag storage timer.
+and replay detection across ad breaks.
+
+Storage changes run in a queue without a recurring unlock timer. Tests cover
+slow writes, read and write failures, concurrent appends, stale deletions,
+partial service failures and retries spanning multiple batches.
 
 Additional tests cover asynchronous menu creation, simultaneous startup and tab
 updates, worker restarts, menu API failures, and unconfigured ListenBrainz

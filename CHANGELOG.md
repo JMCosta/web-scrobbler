@@ -13,7 +13,8 @@
   are reported to the caller.
 - Retry only pending services for new submissions, process selections larger
   than 50 plays and preserve failed submissions when trimming history.
-  See [cache recovery and Opera update instructions](docs/youtube-background-scrobbling.md).
+  See [cache recovery and Opera update instructions](docs/youtube-background-scrobbling.md)
+  and the [release checks and signed package checksum](docs/youtube-background-scrobbling.md#opera-32502-release-checks).
 
 ## 3.25.0.1 (Opera) · 2026-12-13
 
