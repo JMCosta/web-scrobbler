@@ -1457,6 +1457,11 @@ export default <ConnectorMeta[]>[
 		id: 'navidrome',
 	},
 	{
+		label: 'Octo',
+		js: 'octo.js',
+		id: 'octo',
+	},
+	{
 		label: 'LMS',
 		js: 'lms.js',
 		id: 'lms',
@@ -2092,8 +2097,8 @@ export default <ConnectorMeta[]>[
 		id: 'chirpradio',
 	},
 	{
-		label: 'OnlyHit',
-		matches: ['*://onlyhit.us/*'],
+		label: 'Only Hits',
+		matches: ['*://onlyhitsradio.net/*', '*://*.onlyhitsradio.net/*'],
 		js: 'onlyhit.js',
 		id: 'onlyhit',
 	},
@@ -2549,6 +2554,12 @@ export default <ConnectorMeta[]>[
 		id: 'ardsounds',
 	},
 	{
+		label: 'Accueil - Radio Tempête',
+		matches: ['*://radiotempete.com/*', '*://*.radiotempete.com/*'],
+		js: 'radiotempete.js',
+		id: 'radiotempete',
+	},
+	{
 		label: 'You',
 		matches: ['*://you.radio/*', '*://*.you.radio/*'],
 		js: 'you.js',
@@ -2604,5 +2615,33 @@ export default <ConnectorMeta[]>[
 		],
 		js: 'lapatatedouceradio.js',
 		id: 'lapatatedouceradio',
+	},
+	{
+		label: 'Tropical Sadness',
+		matches: ['*://tropicalsadness.com/*'],
+		js: 'tropicalsadness.js',
+		id: 'tropicalsadness',
+	},
+	{
+		label: 'LifeGate Radio',
+		matches: [
+			'*://www.lifegate.com/*',
+			'*://lifegate.com/*',
+			'*://www.lifegate.it/*',
+			'*://lifegate.it/*',
+		],
+		js: 'lifegate.js',
+		id: 'lifegate',
+	},
+	{
+		label: 'Play Radio',
+		matches: [
+			'*://*.playradio.lt/*',
+			'*://playradio.lt/*',
+			'*://*.playradio.top/*',
+			'*://playradio.top/*',
+		],
+		js: 'playradio.js',
+		id: 'playradio',
 	},
 ];

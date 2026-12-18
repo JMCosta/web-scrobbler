@@ -222,6 +222,13 @@ Connector.scrobblingDisallowedReason = () => {
 	if (document.querySelector('.ad-showing')) {
 		return 'IsAd';
 	}
+
+	if (
+		window.location.pathname !== '/watch' &&
+		!document.querySelector('ytd-miniplayer[active]')
+	) {
+		return 'Other';
+	}
 	if (!scrobbleMusicRecognisedOnly && allowedCategories.length === 0) {
 		return null;
 	}

@@ -42,6 +42,7 @@ describe('YouTube playback detection', () => {
 		};
 		vi.stubGlobal('Connector', connector);
 		vi.stubGlobal('document', documentMock);
+		vi.stubGlobal('window', { location: { pathname: '/watch' } });
 		vi.stubGlobal('Util', {
 			getOption: vi.fn().mockResolvedValue(false),
 			debugLog: vi.fn(),
@@ -66,6 +67,16 @@ describe('YouTube playback detection', () => {
 
 	it('does not classify a video waiting to start as a disallowed scrobble', () => {
 		expect(connector.scrobblingDisallowedReason()).toBeNull();
+	});
+
+	it('keeps blocking ads when the mini-player is active on the homepage', () => {
+		window.location.pathname = '/';
+		documentMock.querySelector.mockImplementation((selector) =>
+			selector === '.ad-showing' || selector === 'ytd-miniplayer[active]'
+				? {}
+				: null,
+		);
+		expect(connector.scrobblingDisallowedReason()).toBe('IsAd');
 	});
 
 	it('detects pauses and the end of playback from the video', () => {
@@ -156,7 +167,9 @@ describe('YouTube Music recognition on YouTube', () => {
 			querySelector: () => null,
 			addEventListener: vi.fn(),
 		});
-		vi.stubGlobal('window', { location: { search: '' } });
+		vi.stubGlobal('window', {
+			location: { pathname: '/watch', search: '' },
+		});
 		vi.stubGlobal('fetch', request);
 		vi.stubGlobal('Util', {
 			getOption: vi.fn(
